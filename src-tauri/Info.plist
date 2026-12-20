@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Lumi 需要访问摄像头以进行本地离线防偷窥监测与路人自动打码。所有图像仅在本机处理，绝不上传。</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Lumi 需要控制其他应用程序权限，以便在检测到偷窥时自动切换工作窗口、静音系统音量与暂停媒体播放。</string>
+</dict>
+</plist>

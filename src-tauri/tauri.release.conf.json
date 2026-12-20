@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/lumi-engine"],
+    "resources": {
+      "../models/*.onnx": "models/"
+    }
+  }
+}

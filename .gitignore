@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Build outputs
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/binaries/lumi-engine*
+src-tauri/binaries/prism-shield-engine*
+build/
+sidecar-dist/
+
+# Models (large binaries downloaded via scripts/download_models.py)
+models/*.onnx
+models/*.onnx.tmp
+
+# Runtime & user data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/
+logs/
+*.log
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+*.local
+.vscode/
+.idea/

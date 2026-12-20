@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN" data-prism-theme="crystal" data-prism-accent="cobalt">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lumi</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("prism-shield-theme");
+          var a = localStorage.getItem("prism-shield-accent");
+          var validT = ["crystal", "alabaster", "obsidian", "charcoal"];
+          var validA = ["cobalt", "iris", "amber", "mono"];
+          if (t === "system") {
+            var isDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+            document.documentElement.setAttribute("data-prism-theme", isDark ? "obsidian" : "crystal");
+          } else if (t && validT.indexOf(t) !== -1) {
+            document.documentElement.setAttribute("data-prism-theme", t);
+          } else {
+            document.documentElement.setAttribute("data-prism-theme", "crystal");
+          }
+          if (a && validA.indexOf(a) !== -1) {
+            document.documentElement.setAttribute("data-prism-accent", a);
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

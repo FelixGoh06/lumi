@@ -1,0 +1,98 @@
+name: Release Lumi
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-15
+            rust_target: aarch64-apple-darwin
+            bundles: dmg
+          - platform: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            bundles: dmg
+          - platform: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - platform: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+            bundles: nsis,msi
+          - platform: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+          - platform: ubuntu-22.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            bundles: deb,appimage
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: startsWith(matrix.platform, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libgl1 \
+            libglib2.0-0 \
+            ffmpeg \
+            wmctrl \
+            playerctl \
+            pulseaudio-utils
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Python engine dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r engine/requirements.txt pyinstaller
+
+      - name: Download ONNX models
+        run: python scripts/download_models.py
+
+      - name: Build Lumi sidecar binary
+        run: python scripts/build_sidecar.py --target-triple ${{ matrix.rust_target }}
+
+      - name: Build and publish Tauri installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_STRIP: true
+        with:
+          tagName: v__VERSION__
+          releaseName: "Lumi v__VERSION__"
+          releaseBody: "See the assets below to download Lumi for macOS (Apple Silicon & Intel), Windows (x64 & ARM64), and Linux (x64 & ARM64)."
+          releaseDraft: false
+          releasePrerelease: false
+          args: --config src-tauri/tauri.release.conf.json --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
