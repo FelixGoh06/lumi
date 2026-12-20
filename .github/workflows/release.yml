@@ -5,9 +5,16 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      target_filter:
+        description: "Optional single runner platform (e.g. windows-11-arm) or 'all'"
+        required: false
+        default: "all"
+        type: string
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target_filter == 'all' || inputs.target_filter == matrix.platform }}
     permissions:
       contents: write
     strategy:
@@ -94,5 +101,5 @@ jobs:
           releaseName: "Lumi v__VERSION__"
           releaseBody: "See the assets below to download Lumi for macOS (Apple Silicon & Intel), Windows (x64 & ARM64), and Linux (x64 & ARM64)."
           releaseDraft: false
-          releasePrerelease: false
+          prerelease: false
           args: --config src-tauri/tauri.release.conf.json --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
