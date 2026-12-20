@@ -1,9 +1,98 @@
 //! macOS (x86_64 Hackintosh & arm64) native OS action adapter.
 
+use std::ffi::{c_char, c_void};
 use std::path::Path;
 use std::process::Command;
 
 use super::{PermissionStatus, WindowInfo};
+
+#[link(name = "AVFoundation", kind = "framework")]
+extern "C" {
+    static AVMediaTypeVideo: *const c_void;
+}
+
+#[link(name = "objc")]
+extern "C" {
+    fn objc_getClass(name: *const c_char) -> *const c_void;
+    fn sel_registerName(name: *const c_char) -> *const c_void;
+    fn objc_msgSend();
+}
+
+extern "C" {
+    static _NSConcreteGlobalBlock: u8;
+}
+
+#[repr(C)]
+struct BlockDescriptor {
+    reserved: usize,
+    size: usize,
+}
+
+#[repr(C)]
+struct GlobalBlock {
+    isa: *const c_void,
+    flags: i32,
+    reserved: i32,
+    invoke: extern "C" fn(*const c_void, i8),
+    descriptor: *const BlockDescriptor,
+}
+
+unsafe impl Send for BlockDescriptor {}
+unsafe impl Sync for BlockDescriptor {}
+unsafe impl Send for GlobalBlock {}
+unsafe impl Sync for GlobalBlock {}
+
+extern "C" fn camera_access_completion(_block: *const c_void, granted: i8) {
+    log::info!("macOS camera permission prompt completed: granted={}", granted != 0);
+}
+
+static CAMERA_BLOCK_DESCRIPTOR: BlockDescriptor = BlockDescriptor {
+    reserved: 0,
+    size: std::mem::size_of::<GlobalBlock>(),
+};
+
+#[inline]
+fn global_camera_block() -> GlobalBlock {
+    // 1 << 28 = BLOCK_IS_GLOBAL (safe static layout for async Obj-C completion handler)
+    GlobalBlock {
+        isa: unsafe { &_NSConcreteGlobalBlock as *const u8 as *const c_void },
+        flags: 1 << 28,
+        reserved: 0,
+        invoke: camera_access_completion,
+        descriptor: &CAMERA_BLOCK_DESCRIPTOR,
+    }
+}
+
+pub fn camera_authorization_status() -> isize {
+    unsafe {
+        let cls = objc_getClass(b"AVCaptureDevice\0".as_ptr().cast());
+        if cls.is_null() {
+            return 0;
+        }
+        let sel = sel_registerName(b"authorizationStatusForMediaType:\0".as_ptr().cast());
+        let msg_send: extern "C" fn(*const c_void, *const c_void, *const c_void) -> isize =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        msg_send(cls, sel, AVMediaTypeVideo)
+    }
+}
+
+pub fn request_camera_permission_if_needed() {
+    if camera_authorization_status() != 0 {
+        return;
+    }
+    static ONCE: std::sync::OnceLock<GlobalBlock> = std::sync::OnceLock::new();
+    let block = ONCE.get_or_init(global_camera_block);
+    unsafe {
+        let cls = objc_getClass(b"AVCaptureDevice\0".as_ptr().cast());
+        if cls.is_null() {
+            return;
+        }
+        let sel = sel_registerName(b"requestAccessForMediaType:completionHandler:\0".as_ptr().cast());
+        let msg_send: extern "C" fn(*const c_void, *const c_void, *const c_void, *const c_void) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        msg_send(cls, sel, AVMediaTypeVideo, block as *const GlobalBlock as *const c_void);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RunningMacApp {
@@ -398,6 +487,14 @@ pub fn lock_screen() -> Result<(), String> {
 }
 
 pub fn check_permissions() -> PermissionStatus {
+    let cam_status = camera_authorization_status();
+    let camera_granted = cam_status == 3;
+    let camera_message = match cam_status {
+        3 => "摄像头权限已授权。".to_string(),
+        0 => "首次使用请允许 Lumi 访问摄像头，或在系统设置 -> 隐私与安全性 -> 摄像头中开启。".to_string(),
+        _ => "请前往 系统设置 -> 隐私与安全性 -> 摄像头 授权 Lumi，授权后将自动恢复画面。".to_string(),
+    };
+
     // Non-blocking check for Accessibility by querying System Events process count
     let accessibility_ok = Command::new("osascript")
         .args([
@@ -409,9 +506,9 @@ pub fn check_permissions() -> PermissionStatus {
 
     PermissionStatus {
         platform: "macos".to_string(),
-        camera_granted: true,
+        camera_granted,
         accessibility_granted: accessibility_ok,
-        camera_message: "首次调用摄像头时 macOS 会弹出权限请求，请在系统设置中允许访问。".to_string(),
+        camera_message,
         accessibility_message: if accessibility_ok {
             "辅助功能已授权，可正常切换目标窗口。".to_string()
         } else {
@@ -510,5 +607,14 @@ mod tests {
         assert!(resolve_running_app(&apps, "app.lumi.shield").is_none());
         assert!(resolve_running_app(&apps, "prism-shield").is_none());
         assert!(resolve_running_app(&apps, "loginwindow").is_none());
+    }
+
+    #[test]
+    fn queries_macos_camera_auth_status() {
+        let status = camera_authorization_status();
+        assert!(
+            (0..=3).contains(&status),
+            "Unexpected AVAuthorizationStatus: {status}"
+        );
     }
 }

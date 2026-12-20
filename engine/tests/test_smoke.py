@@ -18,7 +18,7 @@ from engine.db import Database
 from engine.main import create_app
 from engine.services.shield_engine import ShieldEngine
 from engine.vision.blur import apply_privacy_mask, expand_and_clip_bbox
-from engine.vision.camera import AdaptiveCamera
+from engine.vision.camera import AdaptiveCamera, _normalize_bgr_frame
 from engine.vision.detector import FaceDetection, PersonDetection, PersonFaceDetector, is_partial_face
 from engine.vision.quality import assess_face_quality, enhance_for_detection
 from engine.vision.recognizer import FaceRecognizer
@@ -146,6 +146,28 @@ def test_models_load_and_run_inference() -> None:
     faces = detector.detect_faces(blank)
     assert isinstance(persons, list)
     assert isinstance(faces, list)
+
+
+def test_normalize_bgr_frame_handles_windows_pixel_formats() -> None:
+    assert _normalize_bgr_frame(None) is None
+    assert _normalize_bgr_frame(np.empty((0, 0, 3), dtype=np.uint8)) is None
+
+    bgr = np.zeros((120, 160, 3), dtype=np.uint8)
+    out_bgr = _normalize_bgr_frame(bgr)
+    assert out_bgr is not None and out_bgr.shape == (120, 160, 3) and out_bgr.dtype == np.uint8
+    assert out_bgr.flags["C_CONTIGUOUS"]
+
+    bgra = np.zeros((120, 160, 4), dtype=np.uint8)
+    out_bgra = _normalize_bgr_frame(bgra)
+    assert out_bgra is not None and out_bgra.shape == (120, 160, 3) and out_bgra.dtype == np.uint8
+
+    gray = np.zeros((120, 160), dtype=np.uint8)
+    out_gray = _normalize_bgr_frame(gray)
+    assert out_gray is not None and out_gray.shape == (120, 160, 3) and out_gray.dtype == np.uint8
+
+    yuy2 = np.zeros((120, 160, 2), dtype=np.uint8)
+    out_yuy2 = _normalize_bgr_frame(yuy2)
+    assert out_yuy2 is not None and out_yuy2.shape == (120, 160, 3) and out_yuy2.dtype == np.uint8
 
 
 def test_adaptive_camera_state_machine() -> None:

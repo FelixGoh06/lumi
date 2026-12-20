@@ -198,6 +198,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   refreshStatus: async () => {
     try {
       const status = await engineApi.getStatus();
+      const currentPerms = get().permissions;
       set({
         platform: status.platform,
         stats: status.stats,
@@ -211,6 +212,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
         embeddingDim: status.embedding_dim ?? get().embeddingDim,
         threatScore: status.threat_score ?? get().threatScore,
         ownerSeated: status.owner_seated ?? get().ownerSeated,
+        permissions:
+          status.camera_available && currentPerms && !currentPerms.camera_granted
+            ? { ...currentPerms, camera_granted: true }
+            : currentPerms,
       });
     } catch {
       // Engine may still be warming up

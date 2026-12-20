@@ -1,6 +1,9 @@
 //! Windows 10/11 (x64) native Win32 & Core Audio adapter.
 
+use std::os::windows::process::CommandExt;
 use std::process::Command;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
@@ -33,7 +36,7 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         return BOOL(1);
     }
     let title = String::from_utf16_lossy(&buf[..copied as usize]).trim().to_string();
-    if !title.is_empty() && title != "Prism Shield" && title != "Program Manager" {
+    if !title.is_empty() && title != "Lumi" && title != "Prism Shield" && title != "Program Manager" {
         let out = &mut *(lparam.0 as *mut Vec<WindowInfo>);
         out.push(WindowInfo {
             app_name: title.clone(),
@@ -161,6 +164,10 @@ pub fn lock_screen() -> Result<(), String> {
     Ok(())
 }
 
+pub fn request_camera_permission_if_needed() {
+    // Windows handles webcam consent globally in System Settings.
+}
+
 pub fn check_permissions() -> PermissionStatus {
     PermissionStatus {
         platform: "windows".to_string(),
@@ -179,6 +186,7 @@ pub fn open_permission_settings(kind: &str) -> Result<(), String> {
     };
     Command::new("cmd")
         .args(["/C", "start", uri])
+        .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map_err(|e| format!("Failed to open Windows settings: {e}"))?;
     Ok(())

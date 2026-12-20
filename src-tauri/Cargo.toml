@@ -1,6 +1,6 @@
 [package]
 name = "prism-shield"
-version = "1.0.0"
+version = "1.0.1"
 description = "Lumi — Offline AI Visual Privacy Guardian"
 authors = ["Lumi Contributors"]
 edition = "2021"

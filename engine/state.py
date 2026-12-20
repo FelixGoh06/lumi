@@ -90,7 +90,7 @@ def _draw_label_box(
 def _render_placeholder_frame(message: str, width: int = 640, height: int = 360) -> bytes:
     canvas = np.full((height, width, 3), (26, 26, 30), dtype=np.uint8)
     cv2.rectangle(canvas, (18, 18), (width - 18, height - 18), (58, 58, 66), 1, cv2.LINE_AA)
-    cv2.putText(canvas, "Prism Shield", (width // 2 - 84, height // 2 - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (240, 240, 245), 2, cv2.LINE_AA)
+    cv2.putText(canvas, "Lumi", (width // 2 - 36, height // 2 - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (240, 240, 245), 2, cv2.LINE_AA)
     cv2.putText(canvas, message, (width // 2 - 170, height // 2 + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (150, 150, 162), 1, cv2.LINE_AA)
     ok, buf = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, 80])
     return buf.tobytes() if ok else b""
@@ -299,7 +299,7 @@ class EngineRuntime:
 
             ok, frame = self.camera.read_frame()
             if not ok or frame is None:
-                msg = "Camera unavailable - check macOS permission"
+                msg = "Camera unavailable - check permission"
                 placeholder = _render_placeholder_frame(msg)
                 with self._frame_lock:
                     self._latest_shield_jpeg = placeholder

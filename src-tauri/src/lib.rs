@@ -140,6 +140,9 @@ pub fn run() {
             current: Mutex::new(None),
         })
         .setup(|app| {
+            // Request OS camera consent from the main GUI bundle before spawning the sidecar
+            os_actions::request_camera_permission_if_needed();
+
             // Start Python ONNX vision engine sidecar on a free localhost port
             match SidecarState::start(app.handle()) {
                 Ok(state) => {

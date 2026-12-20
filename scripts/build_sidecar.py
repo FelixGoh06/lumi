@@ -47,6 +47,7 @@ def main() -> int:
         print("Installing PyInstaller into current Python environment...")
         subprocess.run([sys.executable, "-m", "pip", "install", "pyinstaller"], check=True)
 
+    is_windows = "windows" in triple.lower() or platform.system() == "Windows"
     cmd = [
         sys.executable,
         "-m",
@@ -54,6 +55,7 @@ def main() -> int:
         "--noconfirm",
         "--clean",
         "--onefile",
+        *(["--noconsole"] if is_windows else []),
         "--name",
         sidecar_name,
         "--distpath",

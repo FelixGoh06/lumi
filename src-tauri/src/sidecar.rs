@@ -3,8 +3,13 @@
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub struct SidecarState {
     pub port: u16,
@@ -139,6 +144,8 @@ fn spawn_engine_process(app: &AppHandle, port: u16) -> Result<Child, String> {
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
         if let Ok(resource_dir) = app.path().resource_dir() {
             let models_dir = resource_dir.join("models");
             if models_dir.exists() {
@@ -173,8 +180,8 @@ fn spawn_engine_process(app: &AppHandle, port: u16) -> Result<Child, String> {
         port,
         root
     );
-    Command::new(&python_bin)
-        .current_dir(&root)
+    let mut cmd = Command::new(&python_bin);
+    cmd.current_dir(&root)
         .args([
             "-m",
             "uvicorn",
@@ -186,7 +193,9 @@ fn spawn_engine_process(app: &AppHandle, port: u16) -> Result<Child, String> {
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .spawn()
+        .stderr(Stdio::inherit());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.spawn()
         .map_err(|e| format!("Failed to spawn Python engine ({python_bin:?}): {e}"))
 }

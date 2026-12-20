@@ -259,7 +259,13 @@ class VideoProcessorService:
                 "1:a:0?",
                 str(final_output),
             ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=600,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
             if proc.returncode != 0 or not final_output.exists():
                 raise RuntimeError(f"FFmpeg 混流失败: {proc.stderr[-400:]}")
 

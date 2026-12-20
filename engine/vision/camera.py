@@ -16,6 +16,29 @@ logger = logging.getLogger(__name__)
 CameraMode = Literal["idle", "active"]
 
 
+def _normalize_bgr_frame(frame: np.ndarray | None) -> np.ndarray | None:
+    """Ensure captured camera frames are valid contiguous 3-channel uint8 BGR arrays."""
+    if frame is None or not isinstance(frame, np.ndarray) or frame.size == 0:
+        return None
+    if frame.dtype != np.uint8:
+        frame = np.clip(frame, 0, 255).astype(np.uint8)
+    if frame.ndim == 2:
+        out = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+    elif frame.ndim == 3:
+        channels = frame.shape[2]
+        if channels == 3:
+            out = frame
+        elif channels == 4:
+            out = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+        elif channels == 2:
+            out = cv2.cvtColor(frame, cv2.COLOR_YUV2BGR_YUY2)
+        else:
+            return None
+    else:
+        return None
+    return np.ascontiguousarray(out)
+
+
 class AdaptiveCamera:
     """Manages camera reading and motion-based adaptive sleep intervals."""
 
@@ -49,15 +72,42 @@ class AdaptiveCamera:
         return self._last_error
 
     def _open_capture(self) -> bool:
-        backend = cv2.CAP_ANY
         system = platform.system()
-        if system == "Darwin":
-            backend = cv2.CAP_AVFOUNDATION
-        elif system == "Windows":
-            backend = cv2.CAP_DSHOW
-        elif system == "Linux":
-            backend = cv2.CAP_V4L2
+        if system == "Windows":
+            # Prefer Media Foundation (MSMF) with MJPG over legacy DSHOW to prevent
+            # YUY2 garbling/stuttering on modern Windows 10/11 UVC camera drivers.
+            backends = [cv2.CAP_MSMF, cv2.CAP_DSHOW, cv2.CAP_ANY]
+            for backend in backends:
+                cap = cv2.VideoCapture(self.camera_index, backend)
+                if not cap.isOpened():
+                    cap.release()
+                    continue
+                cap.set(cv2.CAP_PROP_FOURCC, float(cv2.VideoWriter_fourcc(*"MJPG")))
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(self.width))
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, float(self.height))
+                cap.set(cv2.CAP_PROP_FPS, 30.0)
+                cap.set(cv2.CAP_PROP_CONVERT_RGB, 1.0)
+                warm_ok = False
+                for _ in range(4):
+                    ok, probe = cap.read()
+                    if not ok:
+                        continue
+                    norm = _normalize_bgr_frame(probe)
+                    if norm is not None and norm.shape[0] >= 64 and norm.shape[1] >= 64:
+                        warm_ok = True
+                        break
+                if warm_ok:
+                    self._cap = cap
+                    self._available = True
+                    self._last_error = None
+                    return True
+                logger.warning("Windows camera backend %s failed warm-up; trying next", backend)
+                cap.release()
+            self._available = False
+            self._last_error = f"无法打开摄像头 (index={self.camera_index})，请检查权限或设备连接"
+            return False
 
+        backend = cv2.CAP_AVFOUNDATION if system == "Darwin" else cv2.CAP_V4L2 if system == "Linux" else cv2.CAP_ANY
         cap = cv2.VideoCapture(self.camera_index, backend)
         if not cap.isOpened():
             cap.release()
@@ -112,13 +162,14 @@ class AdaptiveCamera:
                     return False, None
             assert self._cap is not None
             ok, frame = self._cap.read()
-            if not ok or frame is None:
+            norm = _normalize_bgr_frame(frame) if ok else None
+            if not ok or norm is None:
                 self._available = False
                 self._last_error = "摄像头画面读取失败，正在重试..."
                 self.release_unlocked()
                 return False, None
             # Natural mirror self-view so moving left moves left on screen
-            frame = cv2.flip(frame, 1)
+            frame = cv2.flip(norm, 1)
             self._available = True
             self._last_error = None
             return True, frame

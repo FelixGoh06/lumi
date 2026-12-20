@@ -44,7 +44,7 @@ pub fn list_open_windows() -> Result<Vec<WindowInfo>, String> {
         let parts: Vec<&str> = line.splitn(4, char::is_whitespace).filter(|s| !s.is_empty()).collect();
         if parts.len() >= 4 {
             let title = parts[3].trim().to_string();
-            if !title.is_empty() && !title.contains("Prism Shield") {
+            if !title.is_empty() && !title.contains("Lumi") && !title.contains("Prism Shield") {
                 windows.push(WindowInfo {
                     app_name: title.clone(),
                     window_title: title,
@@ -96,6 +96,10 @@ pub fn lock_screen() -> Result<(), String> {
     } else {
         Err("loginctl lock-session returned non-zero status".to_string())
     }
+}
+
+pub fn request_camera_permission_if_needed() {
+    // Linux camera permissions are managed via the video device group.
 }
 
 pub fn check_permissions() -> PermissionStatus {

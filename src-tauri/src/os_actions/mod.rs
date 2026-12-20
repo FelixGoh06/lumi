@@ -75,6 +75,10 @@ pub fn execute_shield_action(
     }
 }
 
+pub fn request_camera_permission_if_needed() {
+    platform_impl::request_camera_permission_if_needed();
+}
+
 pub fn check_permissions() -> PermissionStatus {
     platform_impl::check_permissions()
 }
