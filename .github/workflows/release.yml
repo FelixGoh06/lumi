@@ -13,32 +13,41 @@ on:
         type: string
 
 jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - name: Compute build matrix
+        id: set-matrix
+        env:
+          TARGET_FILTER: ${{ inputs.target_filter || 'all' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          full = [
+              {"platform": "macos-15", "rust_target": "aarch64-apple-darwin", "bundles": "dmg"},
+              {"platform": "macos-15-intel", "rust_target": "x86_64-apple-darwin", "bundles": "dmg"},
+              {"platform": "windows-latest", "rust_target": "x86_64-pc-windows-msvc", "bundles": "nsis,msi"},
+              {"platform": "windows-11-arm", "rust_target": "aarch64-pc-windows-msvc", "bundles": "nsis,msi"},
+              {"platform": "ubuntu-22.04", "rust_target": "x86_64-unknown-linux-gnu", "bundles": "deb,appimage"},
+              {"platform": "ubuntu-22.04-arm", "rust_target": "aarch64-unknown-linux-gnu", "bundles": "deb,appimage"},
+          ]
+          flt = os.environ.get("TARGET_FILTER", "all").strip()
+          selected = full if flt in ("", "all") else [x for x in full if x["platform"] == flt]
+          if not selected:
+              raise SystemExit(f"Unknown target_filter: {flt}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"matrix={json.dumps({'include': selected})}\n")
+          PY
+
   build:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target_filter == 'all' || inputs.target_filter == matrix.platform }}
+    needs: prepare
     permissions:
       contents: write
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: macos-15
-            rust_target: aarch64-apple-darwin
-            bundles: dmg
-          - platform: macos-15-intel
-            rust_target: x86_64-apple-darwin
-            bundles: dmg
-          - platform: windows-latest
-            rust_target: x86_64-pc-windows-msvc
-            bundles: nsis,msi
-          - platform: windows-11-arm
-            rust_target: aarch64-pc-windows-msvc
-            bundles: nsis,msi
-          - platform: ubuntu-22.04
-            rust_target: x86_64-unknown-linux-gnu
-            bundles: deb,appimage
-          - platform: ubuntu-22.04-arm
-            rust_target: aarch64-unknown-linux-gnu
-            bundles: deb,appimage
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     runs-on: ${{ matrix.platform }}
     steps:
