@@ -4,9 +4,9 @@
 
 # Lumi
 
-**完全离线、轻量可爱的跨平台 AI 视觉隐私守护助手**
+**完全离线的跨平台 AI 视觉隐私守护助手**
 
-采用 **Obsidian Prism** 光学极简设计 · **Tauri 2.0 (Rust) + React 19 + Python ONNX Sidecar**
+采用 **Tauri 2.0 (Rust) + React 19 + Python ONNX Sidecar**
 
 所有画面检测与人像比对 100% 在本地完成，帧数据零上传。
 
