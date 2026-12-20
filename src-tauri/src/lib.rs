@@ -150,6 +150,7 @@ pub fn run() {
                 }
                 Err(err) => {
                     log::error!("Failed to launch sidecar: {err}");
+                    app.manage(SidecarState::failed(err));
                 }
             }
 
@@ -171,6 +172,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_engine_port,
+            commands::get_sidecar_status,
             commands::list_open_windows,
             commands::execute_shield_action,
             commands::update_tray_status,

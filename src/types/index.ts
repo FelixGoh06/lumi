@@ -63,6 +63,8 @@ export interface TelemetryEvent {
   virtual_cam_device: string | null;
   camera_available: boolean;
   camera_error: string | null;
+  camera_index?: number;
+  camera_backend?: string | null;
   live_masked_count: number;
   detected_faces: DetectedFace[];
   providers: string[];
@@ -187,6 +189,14 @@ export interface PermissionStatus {
   accessibility_granted: boolean;
   camera_message: string;
   accessibility_message: string;
+}
+
+export interface SidecarStatus {
+  running: boolean;
+  port: number;
+  exit_code: number | null;
+  error: string | null;
+  log_path: string | null;
 }
 
 export interface ToastItem {

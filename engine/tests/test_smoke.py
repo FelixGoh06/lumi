@@ -672,6 +672,47 @@ def test_multi_template_gallery_and_dim_isolation(temp_env: Path) -> None:
         db.close()
 
 
+def test_windows_noconsole_stdio_and_uvicorn_config(
+    temp_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import logging
+    import sys
+    import uvicorn
+    import engine.main as engine_main
+
+    root_logger = logging.getLogger()
+    orig_handlers = list(root_logger.handlers)
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    log_path = engine_main._ensure_stdio_streams()
+    try:
+        assert sys.stdout is not None and callable(getattr(sys.stdout, "isatty", None))
+        assert sys.stderr is not None and callable(getattr(sys.stderr, "isatty", None))
+        if log_path is not None:
+            assert log_path.name == "lumi-engine.log"
+        engine_main._configure_logging(log_path)
+        cfg = uvicorn.Config(
+            create_app(start_camera=False),
+            host="127.0.0.1",
+            port=18080,
+            log_level="info",
+            log_config=None,
+            use_colors=False,
+        )
+        cfg.configure_logging()
+    finally:
+        for h in list(root_logger.handlers):
+            if h not in orig_handlers:
+                root_logger.removeHandler(h)
+                h.close()
+        root_logger.handlers = orig_handlers
+        handle = engine_main._STDIO_LOG_HANDLE
+        engine_main._STDIO_LOG_HANDLE = None
+        if handle is not None and not handle.closed:
+            handle.close()
+
+
 def test_arcface_512d_extraction_and_tta() -> None:
     models_dir = get_models_dir()
     arcface_path = models_dir / "arcface_w600k_r50.onnx"

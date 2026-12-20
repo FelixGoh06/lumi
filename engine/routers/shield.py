@@ -25,6 +25,8 @@ def get_settings(request: Request) -> AppSettings:
 def patch_settings(payload: AppSettingsPatch, request: Request) -> AppSettings:
     rt = _get_runtime(request)
     updated = rt.db.update_settings(payload)
+    if payload.camera_index is not None:
+        rt.camera.set_camera_index(updated.camera_index)
     if payload.gpu_acceleration is not None:
         rt.apply_gpu_setting(updated.gpu_acceleration)
     rt.ws_hub.broadcast_from_thread(rt.get_telemetry())

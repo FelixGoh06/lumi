@@ -5,12 +5,17 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use crate::os_actions::{self, PermissionStatus, WindowInfo};
-use crate::sidecar::SidecarState;
+use crate::sidecar::{SidecarState, SidecarStatus};
 use crate::{build_tray_icon, ShortcutState};
 
 #[tauri::command]
 pub fn get_engine_port(sidecar: State<'_, SidecarState>) -> u16 {
     sidecar.port
+}
+
+#[tauri::command]
+pub fn get_sidecar_status(sidecar: State<'_, SidecarState>) -> SidecarStatus {
+    sidecar.status()
 }
 
 #[tauri::command]

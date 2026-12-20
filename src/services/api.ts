@@ -10,6 +10,7 @@ import type {
   PrivacyEventsPage,
   RoleType,
   ShieldState,
+  SidecarStatus,
   VideoTaskStatus,
   VirtualCamResult,
   WindowInfo,
@@ -222,6 +223,19 @@ export const osApi = {
       };
     }
     return invoke<PermissionStatus>("check_os_permissions");
+  },
+
+  async getSidecarStatus(): Promise<SidecarStatus> {
+    if (!isTauriRuntime()) {
+      return {
+        running: true,
+        port: cachedPort,
+        exit_code: null,
+        error: null,
+        log_path: null,
+      };
+    }
+    return invoke<SidecarStatus>("get_sidecar_status");
   },
 
   async openPermissionSettings(kind: "camera" | "accessibility"): Promise<void> {

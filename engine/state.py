@@ -267,6 +267,8 @@ class EngineRuntime:
             "virtual_cam_device": self.virtual_cam.device_name,
             "camera_available": self.camera.available,
             "camera_error": self.camera.last_error,
+            "camera_index": self.camera.camera_index,
+            "camera_backend": self.camera.backend_name,
             "live_masked_count": live_masked,
             "detected_faces": faces,
             "providers": self.get_active_providers(),

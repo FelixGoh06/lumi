@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import logging
+import os
 import platform
 import threading
 import time
 from typing import Literal
+
+if platform.system() == "Windows":
+    # Disable MSMF hardware transforms before importing/opening cv2 VideoCapture
+    # to avoid stalled or garbled frames on certain Windows 10/11 UVC drivers.
+    os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
 
 import cv2
 import numpy as np
@@ -58,6 +64,7 @@ class AdaptiveCamera:
         self._last_active_ts = 0.0
         self._available = False
         self._last_error: str | None = None
+        self._backend_name: str | None = None
 
     @property
     def mode(self) -> CameraMode:
@@ -71,51 +78,87 @@ class AdaptiveCamera:
     def last_error(self) -> str | None:
         return self._last_error
 
+    @property
+    def backend_name(self) -> str | None:
+        return self._backend_name
+
+    def _try_windows_capture(self, backend: int, backend_label: str, force_mjpg: bool) -> cv2.VideoCapture | None:
+        cap = cv2.VideoCapture(self.camera_index, backend)
+        if not cap.isOpened():
+            cap.release()
+            return None
+        if force_mjpg:
+            cap.set(cv2.CAP_PROP_FOURCC, float(cv2.VideoWriter_fourcc(*"MJPG")))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(self.width))
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, float(self.height))
+        cap.set(cv2.CAP_PROP_FPS, 30.0)
+        cap.set(cv2.CAP_PROP_CONVERT_RGB, 1.0)
+        for _ in range(6):
+            ok, probe = cap.read()
+            if not ok:
+                time.sleep(0.03)
+                continue
+            norm = _normalize_bgr_frame(probe)
+            if norm is not None and norm.shape[0] >= 64 and norm.shape[1] >= 64:
+                return cap
+            time.sleep(0.03)
+        logger.warning(
+            "Windows camera backend %s (force_mjpg=%s) failed warm-up; trying next",
+            backend_label,
+            force_mjpg,
+        )
+        cap.release()
+        return None
+
     def _open_capture(self) -> bool:
         system = platform.system()
         if system == "Windows":
+            os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
             # Prefer Media Foundation (MSMF) with MJPG over legacy DSHOW to prevent
-            # YUY2 garbling/stuttering on modern Windows 10/11 UVC camera drivers.
-            backends = [cv2.CAP_MSMF, cv2.CAP_DSHOW, cv2.CAP_ANY]
-            for backend in backends:
-                cap = cv2.VideoCapture(self.camera_index, backend)
-                if not cap.isOpened():
-                    cap.release()
-                    continue
-                cap.set(cv2.CAP_PROP_FOURCC, float(cv2.VideoWriter_fourcc(*"MJPG")))
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(self.width))
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, float(self.height))
-                cap.set(cv2.CAP_PROP_FPS, 30.0)
-                cap.set(cv2.CAP_PROP_CONVERT_RGB, 1.0)
-                warm_ok = False
-                for _ in range(4):
-                    ok, probe = cap.read()
-                    if not ok:
-                        continue
-                    norm = _normalize_bgr_frame(probe)
-                    if norm is not None and norm.shape[0] >= 64 and norm.shape[1] >= 64:
-                        warm_ok = True
-                        break
-                if warm_ok:
-                    self._cap = cap
-                    self._available = True
-                    self._last_error = None
-                    return True
-                logger.warning("Windows camera backend %s failed warm-up; trying next", backend)
-                cap.release()
+            # YUY2 garbling/stuttering on modern Windows 10/11 UVC camera drivers,
+            # falling back to default driver pixel format on each backend if needed.
+            backends = [
+                (cv2.CAP_MSMF, "MSMF"),
+                (cv2.CAP_DSHOW, "DSHOW"),
+                (cv2.CAP_ANY, "ANY"),
+            ]
+            for backend, label in backends:
+                for force_mjpg in (True, False):
+                    cap = self._try_windows_capture(backend, label, force_mjpg=force_mjpg)
+                    if cap is not None:
+                        self._cap = cap
+                        self._available = True
+                        self._last_error = None
+                        self._backend_name = label if force_mjpg else f"{label}-DEFAULT"
+                        logger.info(
+                            "Opened Windows camera index=%d using backend=%s",
+                            self.camera_index,
+                            self._backend_name,
+                        )
+                        return True
             self._available = False
-            self._last_error = f"无法打开摄像头 (index={self.camera_index})，请检查权限或设备连接"
+            self._backend_name = None
+            self._last_error = (
+                f"无法打开摄像头 (编号 {self.camera_index})：请检查 Windows 相机隐私权限、"
+                "关闭其他占用摄像头的软件，或尝试切换摄像头编号"
+            )
             return False
 
         backend = cv2.CAP_AVFOUNDATION if system == "Darwin" else cv2.CAP_V4L2 if system == "Linux" else cv2.CAP_ANY
+        backend_label = "AVFOUNDATION" if system == "Darwin" else "V4L2" if system == "Linux" else "ANY"
         cap = cv2.VideoCapture(self.camera_index, backend)
         if not cap.isOpened():
             cap.release()
             cap = cv2.VideoCapture(self.camera_index)
+            backend_label = "ANY"
         if not cap.isOpened():
             cap.release()
             self._available = False
-            self._last_error = f"无法打开摄像头 (index={self.camera_index})，请检查权限或设备连接"
+            self._backend_name = None
+            self._last_error = (
+                f"无法打开摄像头 (编号 {self.camera_index})：请检查系统相机权限、"
+                "关闭其他占用摄像头的软件，或尝试切换摄像头编号"
+            )
             return False
 
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(self.width))
@@ -125,6 +168,7 @@ class AdaptiveCamera:
         self._cap = cap
         self._available = True
         self._last_error = None
+        self._backend_name = backend_label
         return True
 
     def open(self) -> bool:

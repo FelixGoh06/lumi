@@ -22,7 +22,10 @@ export function Dashboard() {
   const settings = useAppStore((s) => s.settings);
   const stats = useAppStore((s) => s.stats);
   const telemetry = useAppStore((s) => s.telemetry);
+  const engineReady = useAppStore((s) => s.engineReady);
   const permissions = useAppStore((s) => s.permissions);
+  const sidecarStatus = useAppStore((s) => s.sidecarStatus);
+  const setActivePage = useAppStore((s) => s.setActivePage);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const pushToast = useAppStore((s) => s.pushToast);
   const [previewExpanded, setPreviewExpanded] = useState(true);
@@ -66,10 +69,31 @@ export function Dashboard() {
     settings.virtual_cam_enabled ? "studio" : "shield"
   }`;
 
+  const sidecarDown = Boolean(sidecarStatus && !sidecarStatus.running);
+  const cameraPermDenied = Boolean(permissions && !permissions.camera_granted);
+  const accessPermDenied = Boolean(permissions && !permissions.accessibility_granted);
+  const cameraUnavailable = Boolean(engineReady && telemetry && !telemetry.camera_available);
   const needsPermissionBanner =
-    permissions &&
-    permissions.platform === "macos" &&
-    (!permissions.accessibility_granted || !permissions.camera_granted);
+    sidecarDown || cameraPermDenied || accessPermDenied || cameraUnavailable;
+
+  const bannerTitle = sidecarDown
+    ? "视觉引擎启动异常"
+    : cameraPermDenied || accessPermDenied
+      ? "需要系统权限以启用完整防偷窥功能"
+      : "摄像头暂不可用";
+
+  const bannerMessages: string[] = [];
+  if (sidecarDown && sidecarStatus?.error) {
+    bannerMessages.push(sidecarStatus.error);
+  }
+  if (cameraPermDenied && permissions?.camera_message) {
+    bannerMessages.push(permissions.camera_message);
+  } else if (cameraUnavailable && telemetry?.camera_error) {
+    bannerMessages.push(telemetry.camera_error);
+  }
+  if (accessPermDenied && permissions?.accessibility_message) {
+    bannerMessages.push(permissions.accessibility_message);
+  }
 
   return (
     <motion.div
@@ -88,21 +112,30 @@ export function Dashboard() {
       </div>
 
       {needsPermissionBanner && (
-        <div className="prism-card flex flex-wrap items-center justify-between gap-3 rounded-[16px] border-[var(--status-warn)]/35 bg-[var(--status-warn-soft)] p-4">
-          <div className="flex items-center gap-3">
-            <PrismAlertIcon className="h-5 w-5 shrink-0 text-[var(--status-warn)]" />
-            <div>
+        <div
+          className={`prism-card flex flex-wrap items-center justify-between gap-3 rounded-[16px] p-4 ${
+            sidecarDown
+              ? "border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)]"
+              : "border-[var(--status-warn)]/35 bg-[var(--status-warn-soft)]"
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <PrismAlertIcon
+              className={`h-5 w-5 shrink-0 ${
+                sidecarDown ? "text-[var(--status-danger)]" : "text-[var(--status-warn)]"
+              }`}
+            />
+            <div className="min-w-0">
               <div className="text-[13px] font-semibold text-[var(--ink-primary)]">
-                需要系统权限以启用完整防偷窥功能
+                {bannerTitle}
               </div>
               <div className="text-xs text-[var(--ink-muted)]">
-                {!permissions.camera_granted ? "请授权摄像头权限；" : ""}
-                {!permissions.accessibility_granted ? "请授权辅助功能以支持自动切屏置顶。" : ""}
+                {bannerMessages.join(" ")}
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {!permissions.camera_granted && (
+          <div className="flex flex-wrap items-center gap-2">
+            {(cameraPermDenied || cameraUnavailable) && (
               <button
                 type="button"
                 onClick={() => void osApi.openPermissionSettings("camera")}
@@ -111,15 +144,22 @@ export function Dashboard() {
                 打开相机设置
               </button>
             )}
-            {!permissions.accessibility_granted && (
+            {accessPermDenied && (
               <button
                 type="button"
                 onClick={() => void osApi.openPermissionSettings("accessibility")}
-                className="prism-btn-primary px-3 py-1.5 text-xs"
+                className="prism-btn-subtle px-3 py-1.5 text-xs"
               >
-                打开辅助功能
+                {permissions?.platform === "macos" ? "打开辅助功能" : "打开隐私设置"}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setActivePage("shield")}
+              className="prism-btn-primary px-3 py-1.5 text-xs"
+            >
+              查看权限与排查
+            </button>
           </div>
         </div>
       )}
@@ -272,12 +312,29 @@ export function Dashboard() {
               </div>
             ) : (
               <div className="relative flex h-64 items-center justify-center overflow-hidden rounded-[12px] border border-[var(--prism-hairline)] bg-[#09090b]">
-                <img
-                  src={streamSrc}
-                  alt="Lumi live preview"
-                  className="h-full w-full object-contain"
-                />
-                {telemetry?.camera_error && (
+                {engineReady ? (
+                  <img
+                    src={streamSrc}
+                    alt="Lumi live preview"
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-2 px-4 text-center">
+                    <PrismBotFace
+                      state={sidecarDown ? "triggered" : "warning"}
+                      className="h-12 w-12 opacity-90"
+                    />
+                    <div className="text-[13px] font-medium text-white/90">
+                      {sidecarDown ? "视觉引擎未运行" : "正在连接本地视觉引擎..."}
+                    </div>
+                    <div className="max-w-md text-[11px] text-white/60">
+                      {sidecarDown
+                        ? sidecarStatus?.error || "请前往“防偷窥与老板键”查看引擎日志与排查步骤"
+                        : "首次启动需要加载本地人脸与检测模型"}
+                    </div>
+                  </div>
+                )}
+                {engineReady && telemetry?.camera_error && (
                   <div className="absolute bottom-3 rounded-full border border-white/10 bg-black/75 px-3 py-1 text-[11px] text-white/85 backdrop-blur">
                     {telemetry.camera_error}
                   </div>

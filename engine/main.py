@@ -5,19 +5,88 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from pathlib import Path
+from typing import AsyncIterator, TextIO
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from engine.config import get_data_dir
 from engine.routers import audit, identities, shield, status, studio
 from engine.state import EngineRuntime
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
+_STDIO_LOG_HANDLE: TextIO | None = None
+
+
+def _ensure_stdio_streams() -> Path | None:
+    """Ensure sys.stdout and sys.stderr are valid writable text streams.
+
+    PyInstaller --noconsole on Windows sets both streams to None, which causes
+    Uvicorn's default logging formatter (calling stream.isatty()) to crash on startup.
+    """
+    global _STDIO_LOG_HANDLE
+
+    def _is_usable(stream: object) -> bool:
+        return (
+            stream is not None
+            and hasattr(stream, "write")
+            and hasattr(stream, "flush")
+            and callable(getattr(stream, "isatty", None))
+        )
+
+    need_stdout = not _is_usable(sys.stdout)
+    need_stderr = not _is_usable(sys.stderr)
+    if not need_stdout and not need_stderr:
+        return None
+
+    log_path: Path | None = None
+    stream: TextIO
+    try:
+        log_path = get_data_dir() / "lumi-engine.log"
+        stream = open(log_path, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        log_path = None
+        stream = open(os.devnull, "w", encoding="utf-8")
+
+    _STDIO_LOG_HANDLE = stream
+    if need_stdout:
+        sys.stdout = stream
+    if need_stderr:
+        sys.stderr = stream
+    return log_path
+
+
+def _configure_logging(redirected_log_path: Path | None) -> None:
+    handlers: list[logging.Handler] = []
+    log_path: Path | None = redirected_log_path
+    if log_path is None and getattr(sys, "frozen", False):
+        try:
+            log_path = get_data_dir() / "lumi-engine.log"
+        except OSError:
+            log_path = None
+
+    if log_path is not None:
+        try:
+            handlers.append(logging.FileHandler(log_path, encoding="utf-8"))
+        except OSError:
+            pass
+    if redirected_log_path is None and sys.stderr is not None:
+        handlers.append(logging.StreamHandler(sys.stderr))
+    if not handlers:
+        handlers.append(logging.NullHandler())
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=handlers,
+        force=True,
+    )
+
+
+_REDIRECTED_LOG_PATH = _ensure_stdio_streams()
+_configure_logging(_REDIRECTED_LOG_PATH)
 
 
 def create_app(start_camera: bool | None = None) -> FastAPI:
@@ -71,7 +140,15 @@ def main() -> None:
     args = parser.parse_args()
     # Enforce localhost-only binding for privacy/security rules
     bind_host = "127.0.0.1" if args.host not in ("127.0.0.1", "localhost") else args.host
-    uvicorn.run(app, host=bind_host, port=args.port, log_level="info")
+    _configure_logging(_ensure_stdio_streams())
+    uvicorn.run(
+        app,
+        host=bind_host,
+        port=args.port,
+        log_level="info",
+        log_config=None,
+        use_colors=False,
+    )
 
 
 if __name__ == "__main__":

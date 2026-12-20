@@ -1,5 +1,6 @@
 //! Manages the Python ONNX Sidecar lifecycle with dynamic localhost port allocation.
 
+use serde::{Deserialize, Serialize};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -11,9 +12,38 @@ use tauri::{AppHandle, Manager};
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SidecarStatus {
+    pub running: bool,
+    pub port: u16,
+    pub exit_code: Option<i32>,
+    pub error: Option<String>,
+    pub log_path: Option<String>,
+}
+
 pub struct SidecarState {
     pub port: u16,
     child: Arc<Mutex<Option<Child>>>,
+    spawn_error: Option<String>,
+    last_exit_code: Arc<Mutex<Option<i32>>>,
+    log_path: Option<PathBuf>,
+}
+
+fn resolve_log_path() -> Option<PathBuf> {
+    if cfg!(target_os = "windows") {
+        let base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("AppData").join("Roaming")))?;
+        Some(base.join("Lumi").join("lumi-engine.log"))
+    } else if cfg!(target_os = "macos") {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        Some(home.join("Library").join("Application Support").join("Lumi").join("lumi-engine.log"))
+    } else {
+        let base = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local").join("share")))?;
+        Some(base.join("lumi").join("lumi-engine.log"))
+    }
 }
 
 impl SidecarState {
@@ -23,7 +53,73 @@ impl SidecarState {
         Ok(Self {
             port,
             child: Arc::new(Mutex::new(Some(child))),
+            spawn_error: None,
+            last_exit_code: Arc::new(Mutex::new(None)),
+            log_path: resolve_log_path(),
         })
+    }
+
+    pub fn failed(err: String) -> Self {
+        Self {
+            port: 0,
+            child: Arc::new(Mutex::new(None)),
+            spawn_error: Some(err),
+            last_exit_code: Arc::new(Mutex::new(None)),
+            log_path: resolve_log_path(),
+        }
+    }
+
+    pub fn status(&self) -> SidecarStatus {
+        let log_path = self.log_path.as_ref().map(|p| p.to_string_lossy().to_string());
+        if let Some(err) = &self.spawn_error {
+            return SidecarStatus {
+                running: false,
+                port: self.port,
+                exit_code: None,
+                error: Some(err.clone()),
+                log_path,
+            };
+        }
+
+        let mut running = false;
+        let mut exit_code = self.last_exit_code.lock().ok().and_then(|g| *g);
+
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(proc) = guard.as_mut() {
+                match proc.try_wait() {
+                    Ok(None) => {
+                        running = true;
+                        exit_code = None;
+                    }
+                    Ok(Some(status)) => {
+                        exit_code = status.code();
+                        if let Ok(mut code_guard) = self.last_exit_code.lock() {
+                            *code_guard = exit_code;
+                        }
+                        *guard = None;
+                    }
+                    Err(_) => {
+                        running = false;
+                    }
+                }
+            }
+        }
+
+        let error = if running {
+            None
+        } else if let Some(code) = exit_code {
+            Some(format!("视觉引擎已异常退出（退出码 {code}），请查看引擎日志"))
+        } else {
+            Some("视觉引擎未在运行，请尝试重启 Lumi 或查看引擎日志".to_string())
+        };
+
+        SidecarStatus {
+            running,
+            port: self.port,
+            exit_code,
+            error,
+            log_path,
+        }
     }
 
     pub fn shutdown(&self) {

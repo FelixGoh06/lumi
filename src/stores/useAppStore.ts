@@ -9,6 +9,7 @@ import type {
   PrismAccent,
   PrismTheme,
   ShieldState,
+  SidecarStatus,
   TelemetryEvent,
   ToastItem,
 } from "../types";
@@ -108,6 +109,7 @@ interface AppStore {
   edgeGlowActive: boolean;
   disguiseActive: boolean;
   permissions: PermissionStatus | null;
+  sidecarStatus: SidecarStatus | null;
   toasts: ToastItem[];
   setActivePage: (page: PageRoute) => void;
   setPrismTheme: (theme: PrismTheme) => void;
@@ -118,6 +120,8 @@ interface AppStore {
   initialize: () => Promise<() => void>;
   refreshStatus: () => Promise<void>;
   refreshPermissions: () => Promise<void>;
+  refreshSidecarStatus: () => Promise<void>;
+  refreshDiagnostics: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   resumeShield: () => Promise<void>;
 }
@@ -161,6 +165,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   edgeGlowActive: false,
   disguiseActive: false,
   permissions: null,
+  sidecarStatus: null,
   toasts: [],
 
   setActivePage: (page) => set({ activePage: page }),
@@ -229,6 +234,23 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } catch {
       // Ignore permission query errors
     }
+  },
+
+  refreshSidecarStatus: async () => {
+    try {
+      const sidecarStatus = await osApi.getSidecarStatus();
+      set({ sidecarStatus });
+    } catch {
+      // Ignore sidecar status query errors
+    }
+  },
+
+  refreshDiagnostics: async () => {
+    await Promise.all([
+      get().refreshPermissions(),
+      get().refreshSidecarStatus(),
+      get().refreshStatus(),
+    ]);
   },
 
   updateSettings: async (patch) => {
@@ -431,14 +453,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
     mediaQuery?.addEventListener("change", onSystemThemeChange);
 
     void get().refreshPermissions();
+    void get().refreshSidecarStatus();
     void loadInitial().then(() => connectWs());
     const unlistenHotkey = await osApi.onResumeHotkey(() => {
       void get().resumeShield();
     });
 
     const statsTimer = window.setInterval(() => {
-      if (!disposed && get().engineReady) {
+      if (disposed) return;
+      if (get().engineReady) {
         void get().refreshStatus();
+      } else {
+        void get().refreshSidecarStatus();
       }
     }, 5000);
 
