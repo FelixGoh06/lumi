@@ -1,18 +1,21 @@
 import { motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { AppleSwitch } from "../components/AppleSwitch";
+import { CameraStage } from "../components/CameraStage";
+import { PageHeader } from "../components/PageHeader";
 import {
   PrismAlertIcon,
   PrismCheckCircleIcon,
   PrismDownloadIcon,
   PrismFolderIcon,
+  PrismRotateIcon,
   PrismSpinnerIcon,
   PrismStudioIcon,
   PrismUploadIcon,
 } from "../components/PrismIcons";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { engineApi, getEngineBaseUrl, mediaUrl, osApi } from "../services/api";
-import { useAppStore } from "../stores/useAppStore";
+import { DEFAULT_STUDIO_MASK_SETTINGS, useAppStore } from "../stores/useAppStore";
 import type { BlurStyle, VideoTaskStatus } from "../types";
 
 const SPRING = { type: "spring" as const, stiffness: 400, damping: 32 };
@@ -22,6 +25,8 @@ type StudioTab = "live" | "batch";
 export function PrivacyStudio() {
   const settings = useAppStore((s) => s.settings);
   const telemetry = useAppStore((s) => s.telemetry);
+  const engineReady = useAppStore((s) => s.engineReady);
+  const refreshStatus = useAppStore((s) => s.refreshStatus);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const pushToast = useAppStore((s) => s.pushToast);
 
@@ -120,6 +125,19 @@ export function PrivacyStudio() {
   };
 
   const studioStreamSrc = `${getEngineBaseUrl()}/api/stream?mode=studio`;
+  const isMaskModified =
+    settings.blur_style !== DEFAULT_STUDIO_MASK_SETTINGS.blur_style ||
+    settings.blur_strength !== DEFAULT_STUDIO_MASK_SETTINGS.blur_strength ||
+    Math.abs(settings.bbox_expand_ratio - DEFAULT_STUDIO_MASK_SETTINGS.bbox_expand_ratio) > 1e-4;
+
+  const handleResetMask = async () => {
+    await updateSettings({ ...DEFAULT_STUDIO_MASK_SETTINGS }, { keepPreset: true });
+    pushToast({
+      type: "success",
+      title: "已恢复默认脱敏参数",
+      description: "高斯模糊 · 强度 35 · 外扩 15%",
+    });
+  };
 
   return (
     <motion.div
@@ -128,39 +146,48 @@ export function PrivacyStudio() {
       transition={SPRING}
       className="space-y-5"
     >
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--ink-primary)]">
-            脱敏工作台
-          </h1>
-          <p className="mt-1 text-[13px] text-[var(--ink-muted)]">
-            熟人保持清晰，陌生人自动打码保护隐私
-          </p>
-        </div>
+      <PageHeader
+        title="脱敏工作台"
+        subtitle="熟人保持原画，陌生人自动打码保护"
+      />
+
+      <div>
         <SegmentedControl<StudioTab>
           value={tab}
           onChange={setTab}
           options={[
             { value: "live", label: "虚拟摄像头实时脱敏" },
-            { value: "batch", label: "本地视频文件批处理" },
+            { value: "batch", label: "本地视频批处理" },
           ]}
         />
       </div>
 
       {/* Shared Mask Styling Controls */}
-      <div className="prism-card grid grid-cols-1 gap-5 rounded-[16px] p-6 md:grid-cols-3">
-        <div className="md:col-span-3">
-          <div className="mb-2 text-[13px] font-medium text-[var(--ink-primary)]">脱敏遮罩样式</div>
-          <SegmentedControl<BlurStyle>
-            fullWidth
-            value={settings.blur_style}
-            onChange={(v) => void updateSettings({ blur_style: v })}
-            options={[
-              { value: "gaussian", label: "高斯模糊" },
-              { value: "pixelate", label: "像素马赛克" },
-              { value: "emoji", label: "趣味贴纸" },
-            ]}
-          />
+      <div className="prism-card grid grid-cols-1 gap-5 rounded-[16px] p-5 md:grid-cols-3">
+        <div className="flex flex-wrap items-start justify-between gap-3 md:col-span-3">
+          <div>
+            <div className="mb-2 text-[13px] font-medium text-[var(--ink-primary)]">
+              脱敏遮罩样式
+            </div>
+            <SegmentedControl<BlurStyle>
+              value={settings.blur_style}
+              onChange={(v) => void updateSettings({ blur_style: v })}
+              options={[
+                { value: "gaussian", label: "高斯模糊" },
+                { value: "pixelate", label: "像素马赛克" },
+                { value: "emoji", label: "趣味贴纸" },
+              ]}
+            />
+          </div>
+          <button
+            type="button"
+            disabled={!isMaskModified}
+            onClick={() => void handleResetMask()}
+            className="prism-btn-subtle px-3 py-1.5 text-xs"
+          >
+            <PrismRotateIcon className="h-3.5 w-3.5" />
+            恢复默认
+          </button>
         </div>
 
         <div className="md:col-span-2">
@@ -235,13 +262,15 @@ export function PrivacyStudio() {
           )}
 
           <div className="prism-card rounded-[16px] bg-[var(--prism-recessed)] p-3">
-            <div className="relative flex h-80 items-center justify-center overflow-hidden rounded-[12px] border border-[var(--prism-hairline)] bg-[#09090b]">
-              <img
-                src={studioStreamSrc}
-                alt="Lumi studio output"
-                className="h-full w-full object-contain"
-              />
-            </div>
+            <CameraStage
+              streamSrc={studioStreamSrc}
+              ready={engineReady}
+              available={Boolean(telemetry?.camera_available)}
+              error={telemetry?.camera_error}
+              heightClass="h-80"
+              onOpenCameraSettings={() => void osApi.openPermissionSettings("camera")}
+              onRetry={() => void refreshStatus()}
+            />
           </div>
         </div>
       ) : (

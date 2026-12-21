@@ -75,9 +75,10 @@ fn apply_window_vibrancy(app: &tauri::App) {
 
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let show_item = MenuItem::with_id(app, "show", "打开主界面", true, None::<&str>)?;
+    let hud_item = MenuItem::with_id(app, "toggle-hud", "显示 / 隐藏灵动小胶囊", true, None::<&str>)?;
     let resume_item = MenuItem::with_id(app, "resume", "解除防偷窥锁定", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 Lumi", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &resume_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&show_item, &hud_item, &resume_item, &quit_item])?;
 
     let _tray = TrayIconBuilder::with_id("main-tray")
         .icon(build_tray_icon("safe"))
@@ -86,9 +87,13 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => {
                 if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.unminimize();
                     let _ = w.show();
                     let _ = w.set_focus();
                 }
+            }
+            "toggle-hud" => {
+                let _ = commands::toggle_mini_hud(app.clone(), None);
             }
             "resume" => {
                 let _ = app.emit("shield-resume-hotkey", ());
@@ -182,6 +187,10 @@ pub fn run() {
             commands::register_resume_shortcut,
             commands::get_autostart_enabled,
             commands::set_autostart_enabled,
+            commands::toggle_mini_hud,
+            commands::get_mini_hud_visible,
+            commands::toggle_main_window,
+            commands::show_main_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lumi");

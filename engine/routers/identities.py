@@ -113,6 +113,7 @@ def enroll_identity(payload: EnrollRequest, request: Request) -> dict[str, Any]:
         embeddings=embeddings,
         qualities=qualities,
     )
+    rt.request_tracker_reset()
     return {
         **created,
         "frames_used": len(embeddings),
@@ -152,6 +153,7 @@ def append_identity_templates(
     updated = rt.db.add_identity_templates(identity_id, embeddings, qualities)
     if updated is None:
         raise HTTPException(status_code=404, detail="Identity not found")
+    rt.request_tracker_reset()
     return {
         **updated,
         "added_templates": len(embeddings),
@@ -170,6 +172,7 @@ def update_identity(identity_id: int, payload: IdentityPatchRequest, request: Re
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="Identity not found")
+    rt.request_tracker_reset()
     return updated
 
 
@@ -179,4 +182,5 @@ def delete_identity(identity_id: int, request: Request) -> dict[str, bool]:
     deleted = rt.db.delete_identity(identity_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Identity not found")
+    rt.request_tracker_reset()
     return {"deleted": True}

@@ -13,6 +13,7 @@ import type {
   SidecarStatus,
   VideoTaskStatus,
   VirtualCamResult,
+  WeeklyAuditDay,
   WindowInfo,
 } from "../types";
 
@@ -174,6 +175,9 @@ export const engineApi = {
   deleteEvent: (eventId: number) =>
     apiRequest<{ deleted: boolean }>(`/api/audit/events/${eventId}`, { method: "DELETE" }),
 
+  getWeeklySummary: (days = 7) =>
+    apiRequest<WeeklyAuditDay[]>(`/api/audit/weekly-summary?days=${days}`),
+
   exportCsvUrl: () => `${getEngineBaseUrl()}/api/audit/export-csv`,
 };
 
@@ -270,5 +274,29 @@ export const osApi = {
   async onResumeHotkey(callback: () => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen("shield-resume-hotkey", () => callback());
+  },
+
+  async toggleMiniHud(show?: boolean): Promise<boolean> {
+    if (!isTauriRuntime()) return Boolean(show);
+    return invoke<boolean>("toggle_mini_hud", { show: show ?? null });
+  },
+
+  async getMiniHudVisible(): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    try {
+      return await invoke<boolean>("get_mini_hud_visible");
+    } catch {
+      return false;
+    }
+  },
+
+  async toggleMainWindow(): Promise<boolean> {
+    if (!isTauriRuntime()) return true;
+    return invoke<boolean>("toggle_main_window");
+  },
+
+  async showMainWindow(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("show_main_window");
   },
 };

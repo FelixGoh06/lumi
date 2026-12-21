@@ -13,6 +13,9 @@ from pydantic import BaseModel, Field
 
 ShieldLevel = Literal["L1", "L2", "L3"]
 L3Mode = Literal["disguise", "lock"]
+DisguiseTemplate = Literal["vscode", "terminal"]
+ThreatDirection = Literal["none", "left", "right", "both"]
+NameTagScope = Literal["all", "listed", "whitelist", "blacklist"]
 BlurStyle = Literal["gaussian", "pixelate", "emoji"]
 RoleType = Literal["owner", "trusted", "blacklist"]
 EventType = Literal["peeking_l1", "peeking_l2", "peeking_l3", "blacklist_alert", "mosaic_export"]
@@ -203,6 +206,9 @@ class AppSettings(BaseModel):
     shield_enabled: bool = True
     shield_level: ShieldLevel = "L2"
     l3_mode: L3Mode = "disguise"
+    disguise_template: DisguiseTemplate = "vscode"
+    away_auto_lock: bool = False
+    away_lock_seconds: float = Field(default=15.0, ge=5.0, le=300.0)
     target_app: str = "Visual Studio Code"
     mute_audio: bool = True
     pause_media: bool = True
@@ -212,9 +218,12 @@ class AppSettings(BaseModel):
     debounce_frames: int = Field(default=3, ge=1, le=15)
     peeking_dwell_seconds: float = Field(default=0.9, ge=0.3, le=3.0)
     owner_seat_guard: bool = True
+    ignore_back_of_head: bool = True
     similarity_threshold: float = Field(default=0.363, ge=0.15, le=0.9)
     auto_burn_24h: bool = True
     stealth_preview: bool = False
+    show_name_tags: bool = True
+    name_tag_scope: NameTagScope = "all"
     blur_style: BlurStyle = "gaussian"
     blur_strength: int = Field(default=35, ge=5, le=100)
     bbox_expand_ratio: float = Field(default=0.15, ge=0.0, le=0.6)
@@ -229,6 +238,9 @@ class AppSettingsPatch(BaseModel):
     shield_enabled: bool | None = None
     shield_level: ShieldLevel | None = None
     l3_mode: L3Mode | None = None
+    disguise_template: DisguiseTemplate | None = None
+    away_auto_lock: bool | None = None
+    away_lock_seconds: float | None = Field(default=None, ge=5.0, le=300.0)
     target_app: str | None = None
     mute_audio: bool | None = None
     pause_media: bool | None = None
@@ -238,9 +250,12 @@ class AppSettingsPatch(BaseModel):
     debounce_frames: int | None = Field(default=None, ge=1, le=15)
     peeking_dwell_seconds: float | None = Field(default=None, ge=0.3, le=3.0)
     owner_seat_guard: bool | None = None
+    ignore_back_of_head: bool | None = None
     similarity_threshold: float | None = Field(default=None, ge=0.15, le=0.9)
     auto_burn_24h: bool | None = None
     stealth_preview: bool | None = None
+    show_name_tags: bool | None = None
+    name_tag_scope: NameTagScope | None = None
     blur_style: BlurStyle | None = None
     blur_strength: int | None = Field(default=None, ge=5, le=100)
     bbox_expand_ratio: float | None = Field(default=None, ge=0.0, le=0.6)

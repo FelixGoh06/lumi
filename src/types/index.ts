@@ -5,7 +5,22 @@ export type PrismAccent = "cobalt" | "iris" | "amber" | "mono";
 
 export type ShieldLevel = "L1" | "L2" | "L3";
 export type L3Mode = "disguise" | "lock";
+export type DisguiseTemplate = "vscode" | "terminal";
+export type ThreatDirection = "none" | "left" | "right" | "both";
+export type NameTagScope = "all" | "listed" | "whitelist" | "blacklist";
 export type BlurStyle = "gaussian" | "pixelate" | "emoji";
+export type PresetIconKey = "office" | "study" | "meeting" | "sleep" | "spark" | "code" | "lock";
+
+export interface ScenePreset {
+  id: string;
+  label: string;
+  desc: string;
+  icon: PresetIconKey;
+  builtin?: boolean;
+  pinnedToHome: boolean;
+  patch: Partial<AppSettings>;
+  virtualCam: boolean;
+}
 export type RoleType = "owner" | "trusted" | "blacklist";
 export type ShieldState = "safe" | "warning" | "triggered";
 export type CameraMode = "idle" | "active";
@@ -20,6 +35,9 @@ export interface AppSettings {
   shield_enabled: boolean;
   shield_level: ShieldLevel;
   l3_mode: L3Mode;
+  disguise_template: DisguiseTemplate;
+  away_auto_lock: boolean;
+  away_lock_seconds: number;
   target_app: string;
   mute_audio: boolean;
   pause_media: boolean;
@@ -29,9 +47,12 @@ export interface AppSettings {
   debounce_frames: number;
   peeking_dwell_seconds: number;
   owner_seat_guard: boolean;
+  ignore_back_of_head: boolean;
   similarity_threshold: number;
   auto_burn_24h: boolean;
   stealth_preview: boolean;
+  show_name_tags: boolean;
+  name_tag_scope: NameTagScope;
   blur_style: BlurStyle;
   blur_strength: number;
   bbox_expand_ratio: number;
@@ -48,6 +69,8 @@ export interface DetectedFace {
   similarity: number;
   bbox: [number, number, number, number];
   lost_frames?: number;
+  intent_label?: string;
+  identity_held?: boolean;
 }
 
 export interface TelemetryEvent {
@@ -73,12 +96,14 @@ export interface TelemetryEvent {
   embedding_dim?: number;
   threat_score?: number;
   owner_seated?: boolean;
+  threat_direction?: ThreatDirection;
 }
 
 export interface ShieldTriggerEvent {
   type: "shield_trigger";
   level: ShieldLevel;
   reason: "stranger_detected" | "blacklist_detected";
+  direction?: ThreatDirection;
   stranger_count: number;
   action_taken: string;
   snapshot_path: string | null;
@@ -93,7 +118,24 @@ export interface AreaClearEvent {
   timestamp: string;
 }
 
-export type EngineWsMessage = TelemetryEvent | ShieldTriggerEvent | AreaClearEvent;
+export interface AwayLockEvent {
+  type: "away_lock";
+  away_seconds: number;
+  timestamp: string;
+}
+
+export type EngineWsMessage =
+  | TelemetryEvent
+  | ShieldTriggerEvent
+  | AreaClearEvent
+  | AwayLockEvent;
+
+export interface WeeklyAuditDay {
+  date: string;
+  label: string;
+  peeking_count: number;
+  masked_count: number;
+}
 
 export interface DashboardStats {
   today_blocked: number;

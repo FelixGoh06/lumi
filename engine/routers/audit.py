@@ -55,6 +55,11 @@ def clear_events(request: Request) -> dict[str, int]:
     return {"deleted": deleted}
 
 
+@router.get("/weekly-summary")
+def weekly_summary(request: Request, days: int = Query(default=7, ge=1, le=30)) -> list[dict[str, Any]]:
+    return _get_runtime(request).db.get_weekly_audit_summary(days=days)
+
+
 @router.get("/export-csv")
 def export_csv(request: Request) -> Response:
     rt = _get_runtime(request)

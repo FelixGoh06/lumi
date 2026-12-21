@@ -747,3 +747,445 @@ def test_arcface_512d_extraction_and_tta() -> None:
     assert v_tta.shape == (512,)
     assert abs(float(np.linalg.norm(v_single)) - 1.0) < 1e-4
     assert abs(float(np.linalg.norm(v_tta)) - 1.0) < 1e-4
+
+
+def test_directional_radar_left_right_both(temp_env: Path) -> None:
+    db = Database(temp_env / "radar.db")
+    try:
+        engine = ShieldEngine(db)
+        settings = AppSettings(shield_enabled=True, shield_level="L1", peeking_dwell_seconds=0.3, min_area_ratio=0.01)
+        shape = (480, 640, 3)
+
+        left_stranger = Track(
+            track_id=1,
+            bbox=(40, 120, 140, 240),  # cx = 90/640 = 0.14
+            identity_id=None,
+            name="陌生人",
+            role_type="stranger",
+            similarity=0.0,
+            yaw_ratio=0.1,
+        )
+        d_left = engine.evaluate(None, shape, [left_stranger], [], settings, now_monotonic=1.0)
+        assert d_left.threat_direction == "left"
+
+        engine.reset_lock()
+        right_stranger = Track(
+            track_id=2,
+            bbox=(500, 120, 600, 240),  # cx = 550/640 = 0.86
+            identity_id=None,
+            name="陌生人",
+            role_type="stranger",
+            similarity=0.0,
+            yaw_ratio=0.1,
+        )
+        d_right = engine.evaluate(None, shape, [right_stranger], [], settings, now_monotonic=2.0)
+        assert d_right.threat_direction == "right"
+
+        engine.reset_lock()
+        d_both = engine.evaluate(None, shape, [left_stranger, right_stranger], [], settings, now_monotonic=3.0)
+        assert d_both.threat_direction == "both"
+    finally:
+        db.close()
+
+
+def test_away_auto_lock_triggers_after_15s_empty(temp_env: Path) -> None:
+    db = Database(temp_env / "away.db")
+    try:
+        engine = ShieldEngine(db)
+        settings = AppSettings(shield_enabled=True, away_auto_lock=True, away_lock_seconds=15.0)
+        shape = (480, 640, 3)
+
+        owner_track = Track(
+            track_id=10,
+            bbox=(220, 120, 420, 320),
+            identity_id=1,
+            name="Me",
+            role_type="owner",
+            similarity=0.9,
+        )
+        d0 = engine.evaluate(None, shape, [owner_track], [], settings, now_monotonic=10.0)
+        assert d0.away_lock_event is None
+
+        # Empty scene starts counting
+        d1 = engine.evaluate(None, shape, [], [], settings, now_monotonic=11.0)
+        assert d1.away_lock_event is None
+
+        # 14s empty -> not yet
+        d2 = engine.evaluate(None, shape, [], [], settings, now_monotonic=25.0)
+        assert d2.away_lock_event is None
+
+        # 15s empty -> triggers once
+        d3 = engine.evaluate(None, shape, [], [], settings, now_monotonic=26.1)
+        assert d3.away_lock_event is not None
+        assert d3.away_lock_event["type"] == "away_lock"
+        assert d3.away_lock_event["away_seconds"] == 15
+
+        # Does not fire repeatedly while still away
+        d4 = engine.evaluate(None, shape, [], [], settings, now_monotonic=30.0)
+        assert d4.away_lock_event is None
+
+        # Event persisted in audit log
+        events, total = db.list_privacy_events(limit=10)
+        assert total == 1
+        assert events[0]["action_taken"] == "away_auto_lock"
+    finally:
+        db.close()
+
+
+def test_weekly_audit_summary_endpoint(temp_env: Path) -> None:
+    app = create_app(start_camera=False)
+    with TestClient(app) as client:
+        db = app.state.runtime.db
+        db.create_privacy_event("peeking_l2", stranger_count=1, action_taken="switched_to:Code")
+        db.create_privacy_event("mosaic_export", stranger_count=4, action_taken="exported:demo.mp4 (gaussian)")
+
+        resp = client.get("/api/audit/weekly-summary?days=7")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) == 7
+        today = data[-1]
+        assert today["label"] == "今天"
+        assert today["peeking_count"] >= 1
+        assert today["masked_count"] >= 4
+
+
+def test_websocket_stays_open_and_receives_shield_trigger(temp_env: Path) -> None:
+    import threading
+    import time
+
+    app = create_app(start_camera=False)
+    with TestClient(app) as client:
+        rt = app.state.runtime
+        with client.websocket_connect("/ws/events") as ws:
+            initial = ws.receive_json()
+            assert initial["type"] == "telemetry"
+
+            # Verify client responds to ping cleanly without dropping
+            ws.send_text("ping")
+            pong = ws.receive_json()
+            assert pong["type"] == "telemetry"
+
+            # Push a shield_trigger from a background thread (mirrors _vision_loop)
+            def _push() -> None:
+                time.sleep(0.05)
+                rt.ws_hub.broadcast_from_thread(
+                    {
+                        "type": "shield_trigger",
+                        "level": "L2",
+                        "reason": "stranger_detected",
+                        "direction": "right",
+                        "stranger_count": 1,
+                        "action_taken": "switched_to:Code",
+                        "snapshot_path": None,
+                        "snapshot_url": None,
+                        "timestamp": "2026-12-21T10:50:00+08:00",
+                    }
+                )
+
+            t = threading.Thread(target=_push)
+            t.start()
+            got_trigger = False
+            for _ in range(5):
+                msg = ws.receive_json()
+                if msg.get("type") == "shield_trigger":
+                    assert msg["level"] == "L2"
+                    assert msg["direction"] == "right"
+                    got_trigger = True
+                    break
+            t.join(timeout=2.0)
+            assert got_trigger
+
+
+def test_shield_rearms_after_area_clear_and_settings_change(temp_env: Path) -> None:
+    db = Database(temp_env / "rearm.db")
+    try:
+        engine = ShieldEngine(db)
+        shape = (480, 640, 3)
+        stranger = Track(
+            track_id=1,
+            bbox=(100, 100, 300, 300),
+            identity_id=None,
+            name="陌生人",
+            role_type="stranger",
+            similarity=0.0,
+            yaw_ratio=0.1,
+        )
+
+        # 1. With anti_comeback=True: first L2 trigger -> 3s clear keeps lock -> returns -> RE-TRIGGERS!
+        s_anti = AppSettings(
+            shield_enabled=True,
+            shield_level="L2",
+            anti_comeback=True,
+            peeking_dwell_seconds=0.5,
+            min_area_ratio=0.025,
+        )
+        t1 = None
+        for i in range(12):
+            d = engine.evaluate(None, shape, [stranger], [], s_anti, now_monotonic=1.0 + i * 0.1)
+            if d.trigger_event is not None:
+                t1 = d.trigger_event
+                break
+        assert t1 is not None and t1["level"] == "L2"
+        assert engine.shield_locked is True
+
+        # Leave for 3.2s -> area_clear fires, shield_locked remains True, but re-armed
+        engine.evaluate(None, shape, [], [], s_anti, now_monotonic=5.0)
+        cleared = engine.evaluate(None, shape, [], [], s_anti, now_monotonic=8.2)
+        assert cleared.area_clear_event is not None
+        assert cleared.area_clear_event["shield_locked"] is True
+        assert engine.shield_locked is True
+
+        # Stranger returns WITHOUT manual resume -> MUST trigger L2 again!
+        t2 = None
+        for i in range(12):
+            d = engine.evaluate(None, shape, [stranger], [], s_anti, now_monotonic=9.0 + i * 0.1)
+            if d.trigger_event is not None:
+                t2 = d.trigger_event
+                break
+        assert t2 is not None and t2["level"] == "L2"
+
+        # 2. With anti_comeback=False: 3s clear unlocks shield_locked=False automatically
+        s_auto = AppSettings(
+            shield_enabled=True,
+            shield_level="L2",
+            anti_comeback=False,
+            peeking_dwell_seconds=0.5,
+            min_area_ratio=0.025,
+        )
+        engine.evaluate(None, shape, [], [], s_auto, now_monotonic=15.0)
+        cleared_auto = engine.evaluate(None, shape, [], [], s_auto, now_monotonic=18.2)
+        assert cleared_auto.area_clear_event is not None
+        assert cleared_auto.area_clear_event["shield_locked"] is False
+        assert engine.shield_locked is False
+    finally:
+        db.close()
+
+    # 3. PATCH /api/settings resets shield_locked when core shield settings change
+    app = create_app(start_camera=False)
+    with TestClient(app) as client:
+        rt = app.state.runtime
+        rt.shield_engine.shield_locked = True
+        r = client.patch("/api/settings", json={"target_app": "Terminal"})
+        assert r.status_code == 200
+        assert rt.shield_engine.shield_locked is False
+
+        rt.shield_engine.shield_locked = True
+        r2 = client.patch("/api/settings", json={"shield_level": "L2"})
+        assert r2.status_code == 200
+        assert rt.shield_engine.shield_locked is False
+
+
+def test_head_top_name_tag_overlay_and_scope_settings(temp_env: Path) -> None:
+    from engine.services.shield_engine import ShieldDecision
+    from engine.vision.overlay import draw_shield_overlays
+
+    # 1. Verify PATCH /api/settings persists show_name_tags & name_tag_scope
+    app = create_app(start_camera=False)
+    with TestClient(app) as client:
+        for scope in ("all", "listed", "whitelist", "blacklist"):
+            r = client.patch("/api/settings", json={"show_name_tags": True, "name_tag_scope": scope})
+            assert r.status_code == 200
+            body = r.json()
+            assert body["show_name_tags"] is True
+            assert body["name_tag_scope"] == scope
+        r_off = client.patch("/api/settings", json={"show_name_tags": False})
+        assert r_off.status_code == 200
+        assert r_off.json()["show_name_tags"] is False
+
+    # 2. Verify CJK rendering and scope filtering across owner / trusted / blacklist / stranger
+    owner = Track(track_id=1, bbox=(60, 140, 180, 280), identity_id=1, name="小宇", role_type="owner", similarity=0.82)
+    trusted = Track(track_id=2, bbox=(220, 140, 340, 280), identity_id=2, name="小明", role_type="trusted", similarity=0.74)
+    black = Track(track_id=3, bbox=(380, 140, 500, 280), identity_id=3, name="王经理", role_type="blacklist", similarity=0.79)
+    stranger = Track(track_id=4, bbox=(540, 140, 660, 280), identity_id=None, name="陌生人", role_type="stranger", similarity=0.12)
+    stranger.intent_label = "watching"
+    tracks = [owner, trusted, black, stranger]
+    decision = ShieldDecision(shield_state="warning", threat_score=65.0, owner_seated=True, seated_owner_name="小宇")
+
+    def head_band_has_pixels(img: np.ndarray, bbox: tuple[int, int, int, int]) -> bool:
+        x1, y1, x2, _ = bbox
+        # Pill bottom sits at y1 - 8; exclude thickness=3 corner bracket anti-aliasing around y1
+        roi = img[max(0, y1 - 44) : max(0, y1 - 8), x1:x2]
+        return bool(np.any(roi > 0))
+
+    def render(show: bool, scope: str) -> np.ndarray:
+        canvas = np.zeros((480, 720, 3), dtype=np.uint8)
+        s = AppSettings(show_name_tags=show, name_tag_scope=scope)  # type: ignore[arg-type]
+        draw_shield_overlays(canvas, tracks, decision, s)
+        return canvas
+
+    off_img = render(False, "all")
+    for tr in tracks:
+        assert not head_band_has_pixels(off_img, tr.bbox)
+
+    all_img = render(True, "all")
+    for tr in tracks:
+        assert head_band_has_pixels(all_img, tr.bbox)
+
+    listed_img = render(True, "listed")
+    assert head_band_has_pixels(listed_img, owner.bbox)
+    assert head_band_has_pixels(listed_img, trusted.bbox)
+    assert head_band_has_pixels(listed_img, black.bbox)
+    assert not head_band_has_pixels(listed_img, stranger.bbox)
+
+    wl_img = render(True, "whitelist")
+    assert head_band_has_pixels(wl_img, owner.bbox)
+    assert head_band_has_pixels(wl_img, trusted.bbox)
+    assert not head_band_has_pixels(wl_img, black.bbox)
+    assert not head_band_has_pixels(wl_img, stranger.bbox)
+
+    bl_img = render(True, "blacklist")
+    assert not head_band_has_pixels(bl_img, owner.bbox)
+    assert not head_band_has_pixels(bl_img, trusted.bbox)
+    assert head_band_has_pixels(bl_img, black.bbox)
+    assert not head_band_has_pixels(bl_img, stranger.bbox)
+
+    # 3. Verify ShieldEngine keeps seated_owner_name during single-person slouch guard fallback
+    db = Database(temp_env / "owner_name.db")
+    try:
+        se = ShieldEngine(db)
+        settings = AppSettings(shield_enabled=True, owner_seat_guard=True)
+        shape = (480, 640, 3)
+        d_seat = se.evaluate(None, shape, [owner], [], settings, now_monotonic=1.0)
+        assert d_seat.owner_seated is True
+        assert d_seat.seated_owner_name == "小宇"
+
+        half_face = Track(
+            track_id=9,
+            bbox=(60, 260, 180, 420),
+            identity_id=None,
+            name="陌生人",
+            role_type="stranger",
+            similarity=0.10,
+            is_partial=True,
+            is_low_quality=True,
+        )
+        d_slouch = se.evaluate(None, shape, [half_face], [], settings, now_monotonic=2.0)
+        assert d_slouch.seated_owner_name == "小宇"
+        assert half_face.intent_label == "owner_seated"
+
+        # After owner leaves (>= 4.5s empty), seated_owner_name clears
+        se.evaluate(None, shape, [], [], settings, now_monotonic=3.0)
+        d_left = se.evaluate(None, shape, [], [], settings, now_monotonic=8.0)
+        assert d_left.owner_seated is False
+        assert d_left.seated_owner_name == ""
+    finally:
+        db.close()
+
+
+def test_ignore_back_of_head_and_static_neighbor_seat(temp_env: Path) -> None:
+    # 1. PATCH /api/settings persists ignore_back_of_head
+    app = create_app(start_camera=False)
+    with TestClient(app) as client:
+        r_false = client.patch("/api/settings", json={"ignore_back_of_head": False})
+        assert r_false.status_code == 200
+        assert r_false.json()["ignore_back_of_head"] is False
+        r_true = client.patch("/api/settings", json={"ignore_back_of_head": True})
+        assert r_true.status_code == 200
+        assert r_true.json()["ignore_back_of_head"] is True
+
+    db = Database(temp_env / "back_of_head.db")
+    try:
+        se = ShieldEngine(db)
+        shape = (480, 640, 3)
+        owner = Track(track_id=1, bbox=(220, 140, 420, 340), identity_id=1, name="小宇", role_type="owner", similarity=0.80)
+        owner_body = PersonDetection(bbox=(160, 120, 480, 478), confidence=0.88)
+        # Stationary faceless neighbor sitting in bottom-left corner (~4.5% area)
+        neighbor_back = PersonDetection(bbox=(0, 310, 82, 478), confidence=0.82)
+
+        s_ignore = AppSettings(
+            shield_enabled=True,
+            shield_level="L2",
+            min_area_ratio=0.025,
+            peeking_dwell_seconds=0.9,
+            owner_seat_guard=True,
+            ignore_back_of_head=True,
+        )
+
+        # Hold stationary faceless back-of-head for 6 seconds -> zero alerts, classified as background
+        for i in range(13):
+            d = se.evaluate(
+                None,
+                shape,
+                [owner],
+                [owner_body, neighbor_back],
+                s_ignore,
+                now_monotonic=1.0 + i * 0.5,
+            )
+            assert d.unmatched_persons == []
+            assert len(d.background_persons) == 1
+            assert d.threat_score == 0.0
+            assert d.shield_state == "safe"
+            assert d.trigger_event is None
+
+        # Neighbor turns head toward screen (face track appears) -> immediately builds threat and triggers!
+        neighbor_face = Track(
+            track_id=5,
+            bbox=(12, 325, 76, 405),
+            identity_id=None,
+            name="陌生人",
+            role_type="stranger",
+            similarity=0.12,
+            yaw_ratio=0.12,
+        )
+        triggered = None
+        for i in range(10):
+            d_turn = se.evaluate(
+                None,
+                shape,
+                [owner, neighbor_face],
+                [owner_body, neighbor_back],
+                s_ignore,
+                now_monotonic=10.0 + i * 0.2,
+            )
+            # Deduped against neighbor_face (not counted twice as unmatched_persons)
+            assert d_turn.unmatched_persons == []
+            if d_turn.trigger_event is not None:
+                triggered = d_turn
+                break
+        assert triggered is not None
+        assert triggered.shield_state == "triggered"
+
+        # Reset and test faceless person approaching from behind -> STILL triggers even with ignore_back_of_head=True
+        se.reset_lock()
+        approaching_boxes = [
+            PersonDetection(bbox=(480, 260, 560, 420), confidence=0.80),  # ~4.1%
+            PersonDetection(bbox=(470, 240, 575, 435), confidence=0.82),  # ~6.7%
+            PersonDetection(bbox=(455, 220, 590, 450), confidence=0.85),  # ~10.1%
+        ]
+        seen_approach = False
+        for idx, box in enumerate(approaching_boxes):
+            d_app = se.evaluate(
+                None,
+                shape,
+                [owner],
+                [owner_body, box],
+                s_ignore,
+                now_monotonic=20.0 + idx * 0.5,
+            )
+            if len(d_app.unmatched_persons) == 1 and d_app.threat_score > 0.0:
+                seen_approach = True
+        assert seen_approach is True
+
+        # With ignore_back_of_head=False, stationary faceless body enters unmatched_persons as before
+        se.reset_lock()
+        s_strict = AppSettings(
+            shield_enabled=True,
+            shield_level="L2",
+            min_area_ratio=0.025,
+            peeking_dwell_seconds=0.9,
+            owner_seat_guard=True,
+            ignore_back_of_head=False,
+        )
+        d_strict = se.evaluate(
+            None,
+            shape,
+            [owner],
+            [owner_body, neighbor_back],
+            s_strict,
+            now_monotonic=30.0,
+        )
+        assert len(d_strict.unmatched_persons) == 1
+        assert d_strict.background_persons == []
+        assert d_strict.threat_score > 0.0
+    finally:
+        db.close()

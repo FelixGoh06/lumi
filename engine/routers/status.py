@@ -89,20 +89,37 @@ async def ws_events(websocket: WebSocket) -> None:
     rt: EngineRuntime = websocket.app.state.runtime
     rt.ws_hub.attach_loop(asyncio.get_running_loop())
     await rt.ws_hub.connect(websocket)
+
+    async def _heartbeat() -> None:
+        while True:
+            await asyncio.sleep(1.0)
+            ok = await rt.ws_hub.send_to(websocket, rt.get_telemetry())
+            if not ok:
+                break
+
+    heartbeat_task: asyncio.Task[None] | None = None
     try:
         # Send immediate initial telemetry snapshot on connect
-        await websocket.send_json(rt.get_telemetry())
+        if not await rt.ws_hub.send_to(websocket, rt.get_telemetry()):
+            return
+        heartbeat_task = asyncio.create_task(_heartbeat())
+        # Keep receive loop clean without cancelling receive_text() via wait_for
         while True:
-            # Keep connection alive; also respond to client pings and push periodic heartbeat
-            try:
-                msg = await asyncio.wait_for(websocket.receive_text(), timeout=0.2)
-                if msg == "ping":
-                    await websocket.send_json(rt.get_telemetry())
-            except asyncio.TimeoutError:
-                await websocket.send_json(rt.get_telemetry())
+            msg = await websocket.receive_text()
+            if msg == "ping":
+                if not await rt.ws_hub.send_to(websocket, rt.get_telemetry()):
+                    break
     except WebSocketDisconnect:
-        rt.ws_hub.disconnect(websocket)
+        pass
     except Exception:
+        pass
+    finally:
+        if heartbeat_task is not None:
+            heartbeat_task.cancel()
+            try:
+                await heartbeat_task
+            except (asyncio.CancelledError, Exception):
+                pass
         rt.ws_hub.disconnect(websocket)
 
 

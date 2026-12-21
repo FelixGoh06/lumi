@@ -520,3 +520,176 @@ export function PrismSpinnerIcon({ className = DEFAULT_CLS }: IconProps) {
     </svg>
   );
 }
+
+export function PrismSettingsIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="3" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d="M12 3.5V5.6M12 18.4V20.5M4.9 7.9L6.7 8.95M17.3 15.05L19.1 16.1M4.9 16.1L6.7 15.05M17.3 8.95L19.1 7.9"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <circle cx="12" cy="12" r="7.1" stroke="currentColor" strokeWidth="1.4" strokeOpacity="0.55" />
+    </svg>
+  );
+}
+
+export function PrismMiniHudIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="3.2" y="4.8" width="17.6" height="14.4" rx="3" stroke="currentColor" strokeWidth="1.55" />
+      <rect
+        x="10.4"
+        y="7.8"
+        width="7.8"
+        height="3.8"
+        rx="1.9"
+        fill="currentColor"
+        fillOpacity="0.22"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+    </svg>
+  );
+}
+
+export function PrismCodeIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M8.8 7.5L4 12L8.8 16.5" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M15.2 7.5L20 12L15.2 16.5" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M13.2 5.8L10.8 18.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity="0.65" />
+    </svg>
+  );
+}
+
+export function PrismTerminalIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect
+        x="3.2"
+        y="4.6"
+        width="17.6"
+        height="14.8"
+        rx="2.8"
+        fill="currentColor"
+        fillOpacity="0.12"
+        stroke="currentColor"
+        strokeWidth="1.55"
+      />
+      <path d="M7.6 9.5L10.6 12L7.6 14.5" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M12.6 14.8H16.4" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function PrismLockIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect
+        x="5"
+        y="10.2"
+        width="14"
+        height="10"
+        rx="2.6"
+        fill="currentColor"
+        fillOpacity="0.16"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <path d="M8.4 10.2V7.6C8.4 5.6 10 4 12 4C14 4 15.6 5.6 15.6 7.6V10.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx="12" cy="15.2" r="1.2" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PrismPresetOfficeIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect
+        x="3.4"
+        y="7.4"
+        width="17.2"
+        height="12"
+        rx="2.6"
+        fill="currentColor"
+        fillOpacity="0.14"
+        stroke="currentColor"
+        strokeWidth="1.55"
+      />
+      <path d="M8.6 7.4V5.8C8.6 4.8 9.4 4 10.4 4H13.6C14.6 4 15.4 4.8 15.4 5.8V7.4" stroke="currentColor" strokeWidth="1.55" />
+      <path d="M3.8 12.2H20.2" stroke="currentColor" strokeWidth="1.4" opacity="0.6" />
+    </svg>
+  );
+}
+
+export function PrismPresetStudyIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M4.2 6.2C6.4 5.2 9.4 5.4 12 7C14.6 5.4 17.6 5.2 19.8 6.2V18.2C17.6 17.2 14.6 17.4 12 19C9.4 17.4 6.4 17.2 4.2 18.2V6.2Z"
+        fill="currentColor"
+        fillOpacity="0.14"
+        stroke="currentColor"
+        strokeWidth="1.55"
+        strokeLinejoin="round"
+      />
+      <path d="M12 7V19" stroke="currentColor" strokeWidth="1.45" />
+    </svg>
+  );
+}
+
+export function PrismPresetMeetingIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect
+        x="3.2"
+        y="5.6"
+        width="17.6"
+        height="11.4"
+        rx="2.6"
+        fill="currentColor"
+        fillOpacity="0.14"
+        stroke="currentColor"
+        strokeWidth="1.55"
+      />
+      <circle cx="9.6" cy="10.4" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M6.8 14.4C7.2 13 8.3 12.4 9.6 12.4C10.9 12.4 12 13 12.4 14.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M14.6 9.8H17.6M14.6 12.6H17.2" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
+      <path d="M8.5 20H15.5" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function PrismPresetSleepIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M19.4 14.4A7.6 7.6 0 1 1 9.6 4.6A6 6 0 0 0 19.4 14.4Z"
+        fill="currentColor"
+        fillOpacity="0.15"
+        stroke="currentColor"
+        strokeWidth="1.55"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function PrismEditIcon({ className = DEFAULT_CLS }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M4 20H8L18.4 9.6C19.2 8.8 19.2 7.5 18.4 6.7L17.3 5.6C16.5 4.8 15.2 4.8 14.4 5.6L4 16V20Z"
+        fill="currentColor"
+        fillOpacity="0.14"
+        stroke="currentColor"
+        strokeWidth="1.55"
+        strokeLinejoin="round"
+      />
+      <path d="M12.8 7.2L16.8 11.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}

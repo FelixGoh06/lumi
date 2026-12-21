@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppleSwitch } from "../components/AppleSwitch";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { FaceEnrollModal } from "../components/FaceEnrollModal";
+import { PageHeader } from "../components/PageHeader";
 import {
   PrismAlertIcon,
   PrismBotFace,
@@ -114,37 +115,34 @@ export function Identities() {
       transition={SPRING}
       className="space-y-5"
     >
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--ink-primary)]">
-            身份特征库
-          </h1>
-          <p className="mt-1 text-[13px] text-[var(--ink-muted)]">
-            录入机主与熟人后即刻生效，黑名单出现将第一时间触发拦截
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            setAppendTarget(null);
-            setEnrollOpen(true);
-          }}
-          className="prism-btn-primary px-4 py-2 text-[12.5px]"
-        >
-          <PrismPlusIcon className="h-4 w-4" />
-          新增身份
-        </button>
-      </div>
-
-      <SegmentedControl<FilterTab>
-        value={filter}
-        onChange={setFilter}
-        options={[
-          { value: "whitelist", label: "白名单（机主与信任协作者）" },
-          { value: "blacklist", label: "高危黑名单（秒级最高拦截）" },
-        ]}
+      <PageHeader
+        title="身份特征库"
+        subtitle="录入机主与熟人即刻生效，黑名单秒级拦截"
+        actions={
+          <button
+            type="button"
+            onClick={() => {
+              setAppendTarget(null);
+              setEnrollOpen(true);
+            }}
+            className="prism-btn-primary px-3.5 py-1.5 text-[12.5px]"
+          >
+            <PrismPlusIcon className="h-4 w-4" />
+            新增身份
+          </button>
+        }
       />
+
+      <div>
+        <SegmentedControl<FilterTab>
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: "whitelist", label: "白名单 · 熟人" },
+            { value: "blacklist", label: "高危黑名单" },
+          ]}
+        />
+      </div>
 
       {filtered.length === 0 ? (
         <div className="prism-card flex flex-col items-center justify-center rounded-[16px] p-14 text-center">
@@ -156,7 +154,7 @@ export function Identities() {
             {filter === "whitelist" ? "尚未录入白名单成员" : "暂无高危黑名单人员"}
           </div>
           <p className="mt-1 max-w-xs text-xs text-[var(--ink-muted)]">
-            点击右上角“新增身份”，通过 Face ID 环形引导快速录入 5 帧多角度正脸。
+            点击右上角“新增身份”，引导快速录入多角度正脸。
           </p>
         </div>
       ) : (

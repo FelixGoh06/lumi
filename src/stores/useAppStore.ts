@@ -8,31 +8,204 @@ import type {
   PermissionStatus,
   PrismAccent,
   PrismTheme,
+  ScenePreset,
   ShieldState,
   SidecarStatus,
   TelemetryEvent,
+  ThreatDirection,
   ToastItem,
 } from "../types";
+
+export const DEFAULT_SENSITIVITY_SETTINGS = {
+  min_area_ratio: 0.025,
+  peeking_dwell_seconds: 0.9,
+  debounce_frames: 3,
+  similarity_threshold: 0.363,
+} as const;
+
+export const DEFAULT_STUDIO_MASK_SETTINGS = {
+  blur_style: "gaussian" as const,
+  blur_strength: 35,
+  bbox_expand_ratio: 0.15,
+};
+
+export const BUILTIN_SCENE_PRESETS: ScenePreset[] = [
+  {
+    id: "office",
+    label: "办公摸鱼",
+    desc: "L2 切屏静音",
+    icon: "office",
+    builtin: true,
+    pinnedToHome: true,
+    patch: {
+      shield_enabled: true,
+      shield_level: "L2",
+      mute_audio: true,
+      pause_media: true,
+      anti_comeback: true,
+      stealth_preview: false,
+    },
+    virtualCam: false,
+  },
+  {
+    id: "study",
+    label: "自习防窥",
+    desc: "L1 光晕雷达",
+    icon: "study",
+    builtin: true,
+    pinnedToHome: true,
+    patch: {
+      shield_enabled: true,
+      shield_level: "L1",
+      mute_audio: false,
+      pause_media: false,
+      stealth_preview: false,
+    },
+    virtualCam: false,
+  },
+  {
+    id: "meeting",
+    label: "宿舍开会",
+    desc: "实时打码出镜",
+    icon: "meeting",
+    builtin: true,
+    pinnedToHome: true,
+    patch: {
+      shield_enabled: true,
+      shield_level: "L1",
+      mute_audio: false,
+      pause_media: false,
+      blur_style: "gaussian",
+      stealth_preview: false,
+    },
+    virtualCam: true,
+  },
+  {
+    id: "sleep",
+    label: "极简待机",
+    desc: "静音低功耗",
+    icon: "sleep",
+    builtin: true,
+    pinnedToHome: true,
+    patch: {
+      shield_enabled: false,
+      stealth_preview: true,
+    },
+    virtualCam: false,
+  },
+];
+
+const CUSTOM_PRESETS_STORAGE_KEY = "lumi-custom-presets-v1";
+
+const SCENE_DEFINING_KEYS: ReadonlySet<keyof AppSettings> = new Set([
+  "shield_enabled",
+  "shield_level",
+  "l3_mode",
+  "disguise_template",
+  "mute_audio",
+  "pause_media",
+  "anti_comeback",
+  "away_auto_lock",
+  "virtual_cam_enabled",
+]);
+
+function readInitialCustomPresets(): ScenePreset[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_PRESETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is ScenePreset =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof (item as ScenePreset).id === "string" &&
+        typeof (item as ScenePreset).label === "string" &&
+        typeof (item as ScenePreset).patch === "object",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomPresets(presets: ScenePreset[]): void {
+  try {
+    localStorage.setItem(CUSTOM_PRESETS_STORAGE_KEY, JSON.stringify(presets));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function matchScenePreset(
+  settings: AppSettings,
+  presets: ScenePreset[],
+): ScenePreset | null {
+  for (const preset of presets) {
+    const p = preset.patch;
+    const shieldMatch =
+      p.shield_enabled === undefined || p.shield_enabled === settings.shield_enabled;
+    const levelMatch =
+      p.shield_level === undefined ||
+      !settings.shield_enabled ||
+      p.shield_level === settings.shield_level;
+    const l3Match =
+      p.l3_mode === undefined ||
+      settings.shield_level !== "L3" ||
+      p.l3_mode === settings.l3_mode;
+    const tplMatch =
+      p.disguise_template === undefined ||
+      settings.shield_level !== "L3" ||
+      settings.l3_mode !== "disguise" ||
+      p.disguise_template === settings.disguise_template;
+    const muteMatch = p.mute_audio === undefined || p.mute_audio === settings.mute_audio;
+    const pauseMatch = p.pause_media === undefined || p.pause_media === settings.pause_media;
+    const antiMatch =
+      p.anti_comeback === undefined || p.anti_comeback === settings.anti_comeback;
+    const awayMatch =
+      p.away_auto_lock === undefined || p.away_auto_lock === settings.away_auto_lock;
+    const vcamMatch = preset.virtualCam === settings.virtual_cam_enabled;
+    if (
+      shieldMatch &&
+      levelMatch &&
+      l3Match &&
+      tplMatch &&
+      muteMatch &&
+      pauseMatch &&
+      antiMatch &&
+      awayMatch &&
+      vcamMatch
+    ) {
+      return preset;
+    }
+  }
+  return null;
+}
 
 const DEFAULT_SETTINGS: AppSettings = {
   shield_enabled: true,
   shield_level: "L2",
   l3_mode: "disguise",
+  disguise_template: "vscode",
+  away_auto_lock: false,
+  away_lock_seconds: 15,
   target_app: "Visual Studio Code",
   mute_audio: true,
   pause_media: true,
   anti_comeback: true,
   resume_shortcut: "CommandOrControl+Shift+R",
-  min_area_ratio: 0.025,
-  debounce_frames: 3,
-  peeking_dwell_seconds: 0.9,
+  min_area_ratio: DEFAULT_SENSITIVITY_SETTINGS.min_area_ratio,
+  debounce_frames: DEFAULT_SENSITIVITY_SETTINGS.debounce_frames,
+  peeking_dwell_seconds: DEFAULT_SENSITIVITY_SETTINGS.peeking_dwell_seconds,
   owner_seat_guard: true,
-  similarity_threshold: 0.363,
+  ignore_back_of_head: true,
+  similarity_threshold: DEFAULT_SENSITIVITY_SETTINGS.similarity_threshold,
   auto_burn_24h: true,
   stealth_preview: false,
-  blur_style: "gaussian",
-  blur_strength: 35,
-  bbox_expand_ratio: 0.15,
+  show_name_tags: true,
+  name_tag_scope: "all",
+  blur_style: DEFAULT_STUDIO_MASK_SETTINGS.blur_style,
+  blur_strength: DEFAULT_STUDIO_MASK_SETTINGS.blur_strength,
+  bbox_expand_ratio: DEFAULT_STUDIO_MASK_SETTINGS.bbox_expand_ratio,
   camera_index: 0,
   virtual_cam_enabled: false,
   gpu_acceleration: true,
@@ -87,8 +260,12 @@ function applyPrismAccent(accent: PrismAccent): void {
   }
 }
 
+export type ScenePresetId = string | null;
+
 interface AppStore {
   activePage: PageRoute;
+  activeScenePreset: ScenePresetId;
+  customPresets: ScenePreset[];
   prismTheme: PrismTheme;
   prismAccent: PrismAccent;
   connected: boolean;
@@ -107,14 +284,24 @@ interface AppStore {
   shieldLocked: boolean;
   areaClearReady: boolean;
   edgeGlowActive: boolean;
+  edgeGlowDirection: ThreatDirection;
   disguiseActive: boolean;
+  miniHudVisible: boolean;
   permissions: PermissionStatus | null;
   sidecarStatus: SidecarStatus | null;
   toasts: ToastItem[];
   setActivePage: (page: PageRoute) => void;
+  setActiveScenePreset: (preset: ScenePresetId) => void;
+  saveCustomPreset: (
+    preset: Omit<ScenePreset, "id" | "builtin"> & { id?: string },
+  ) => ScenePreset;
+  deleteCustomPreset: (id: string) => void;
+  applyScenePreset: (preset: ScenePreset) => Promise<void>;
   setPrismTheme: (theme: PrismTheme) => void;
   setPrismAccent: (accent: PrismAccent) => void;
   setDisguiseActive: (active: boolean) => void;
+  toggleMiniHud: (show?: boolean) => Promise<void>;
+  refreshMiniHudVisible: () => Promise<void>;
   pushToast: (toast: Omit<ToastItem, "id">) => void;
   dismissToast: (id: string) => void;
   initialize: () => Promise<() => void>;
@@ -122,7 +309,10 @@ interface AppStore {
   refreshPermissions: () => Promise<void>;
   refreshSidecarStatus: () => Promise<void>;
   refreshDiagnostics: () => Promise<void>;
-  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  updateSettings: (
+    patch: Partial<AppSettings>,
+    options?: { keepPreset?: boolean },
+  ) => Promise<void>;
   resumeShield: () => Promise<void>;
 }
 
@@ -130,6 +320,7 @@ let wsInstance: WebSocket | null = null;
 let reconnectTimer: number | null = null;
 let lastTrayState: ShieldState | null = null;
 let glowTimer: number | null = null;
+let initEpoch = 0;
 
 function syncTray(state: ShieldState): void {
   if (lastTrayState !== state) {
@@ -140,6 +331,8 @@ function syncTray(state: ShieldState): void {
 
 export const useAppStore = create<AppStore>((set, get) => ({
   activePage: "dashboard",
+  activeScenePreset: null,
+  customPresets: readInitialCustomPresets(),
   prismTheme: readInitialTheme(),
   prismAccent: readInitialAccent(),
   connected: false,
@@ -163,12 +356,79 @@ export const useAppStore = create<AppStore>((set, get) => ({
   shieldLocked: false,
   areaClearReady: false,
   edgeGlowActive: false,
+  edgeGlowDirection: "none",
   disguiseActive: false,
+  miniHudVisible: false,
   permissions: null,
   sidecarStatus: null,
   toasts: [],
 
   setActivePage: (page) => set({ activePage: page }),
+  setActiveScenePreset: (activeScenePreset) => set({ activeScenePreset }),
+  saveCustomPreset: (input) => {
+    const id =
+      input.id ?? `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const saved: ScenePreset = {
+      id,
+      label: input.label.trim(),
+      desc: input.desc.trim(),
+      icon: input.icon,
+      builtin: false,
+      pinnedToHome: input.pinnedToHome,
+      patch: input.patch,
+      virtualCam: input.virtualCam,
+    };
+    const existing = get().customPresets;
+    const next = existing.some((p) => p.id === id)
+      ? existing.map((p) => (p.id === id ? saved : p))
+      : [...existing, saved];
+    writeCustomPresets(next);
+    set({ customPresets: next });
+    return saved;
+  },
+  deleteCustomPreset: (id) => {
+    const next = get().customPresets.filter((p) => p.id !== id);
+    writeCustomPresets(next);
+    set((s) => ({
+      customPresets: next,
+      activeScenePreset: s.activeScenePreset === id ? null : s.activeScenePreset,
+    }));
+  },
+  applyScenePreset: async (preset) => {
+    set({ activeScenePreset: preset.id });
+    const current = get().settings;
+    await get().updateSettings(preset.patch, { keepPreset: true });
+    let vcamFailed = false;
+    if (preset.virtualCam !== current.virtual_cam_enabled) {
+      try {
+        const res = await engineApi.toggleVirtualCam({
+          enabled: preset.virtualCam,
+          blur_style: preset.patch.blur_style ?? current.blur_style,
+          blur_strength: preset.patch.blur_strength ?? current.blur_strength,
+          bbox_expand_ratio: preset.patch.bbox_expand_ratio ?? current.bbox_expand_ratio,
+        });
+        await get().updateSettings({ virtual_cam_enabled: res.enabled }, { keepPreset: true });
+        if (preset.virtualCam && !res.ok) {
+          vcamFailed = true;
+        }
+      } catch {
+        if (preset.virtualCam) vcamFailed = true;
+      }
+    }
+    if (vcamFailed) {
+      get().pushToast({
+        type: "warning",
+        title: `已切换至「${preset.label}」`,
+        description: "未检测到 OBS 虚拟摄像头，已先开启本地打码预览",
+      });
+    } else {
+      get().pushToast({
+        type: "success",
+        title: `已切换至「${preset.label}」模式`,
+        description: preset.desc,
+      });
+    }
+  },
   setPrismTheme: (prismTheme) => {
     applyPrismTheme(prismTheme);
     try {
@@ -188,6 +448,22 @@ export const useAppStore = create<AppStore>((set, get) => ({
     set({ prismAccent });
   },
   setDisguiseActive: (active) => set({ disguiseActive: active }),
+  refreshMiniHudVisible: async () => {
+    const visible = await osApi.getMiniHudVisible();
+    set({ miniHudVisible: visible });
+  },
+  toggleMiniHud: async (show) => {
+    try {
+      const visible = await osApi.toggleMiniHud(show);
+      set({ miniHudVisible: visible });
+    } catch (err) {
+      get().pushToast({
+        type: "warning",
+        title: "灵动小胶囊暂不可用",
+        description: err instanceof Error ? err.message : "请使用桌面客户端体验悬浮胶囊",
+      });
+    }
+  },
 
   pushToast: (toast) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -253,9 +529,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
     ]);
   },
 
-  updateSettings: async (patch) => {
+  updateSettings: async (patch, options) => {
     const prev = get().settings;
-    set({ settings: { ...prev, ...patch } });
+    const touchesScene = Object.keys(patch).some((k) =>
+      SCENE_DEFINING_KEYS.has(k as keyof AppSettings),
+    );
+    const shouldClearPreset = touchesScene && !options?.keepPreset;
+    set({
+      settings: { ...prev, ...patch },
+      ...(shouldClearPreset ? { activeScenePreset: null } : {}),
+    });
     try {
       const updated = await engineApi.updateSettings(patch);
       set({ settings: updated });
@@ -280,6 +563,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         areaClearReady: false,
         shieldState: "safe",
         edgeGlowActive: false,
+        edgeGlowDirection: "none",
         disguiseActive: false,
       });
       syncTray("safe");
@@ -298,18 +582,31 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   initialize: async () => {
+    const myEpoch = ++initEpoch;
     let disposed = false;
+    const isStale = () => disposed || myEpoch !== initEpoch;
+
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (wsInstance) {
+      wsInstance.close();
+      wsInstance = null;
+    }
+
     await resolveEnginePort();
+    if (isStale()) return () => {};
 
     const loadInitial = async () => {
-      for (let attempt = 0; attempt < 25 && !disposed; attempt += 1) {
+      for (let attempt = 0; attempt < 25 && !isStale(); attempt += 1) {
         try {
           const [health, settings, status] = await Promise.all([
             engineApi.health(),
             engineApi.getSettings(),
             engineApi.getStatus(),
           ]);
-          if (disposed) return;
+          if (isStale()) return;
           set({
             engineReady: true,
             provider: health.provider,
@@ -335,7 +632,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
     };
 
     const connectWs = () => {
-      if (disposed) return;
+      if (isStale()) return;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       if (wsInstance) {
         wsInstance.close();
         wsInstance = null;
@@ -344,11 +645,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
       wsInstance = ws;
 
       ws.onopen = () => {
-        if (!disposed) set({ connected: true });
+        if (!isStale()) set({ connected: true });
       };
 
       ws.onclose = () => {
-        if (disposed) return;
+        if (isStale() || wsInstance !== ws) return;
         set({ connected: false });
         reconnectTimer = window.setTimeout(connectWs, 1200);
       };
@@ -366,6 +667,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         }
 
         if (msg.type === "telemetry") {
+          const nextDir: ThreatDirection = msg.threat_direction ?? "none";
           set({
             telemetry: msg,
             shieldState: msg.shield_state,
@@ -377,30 +679,99 @@ export const useAppStore = create<AppStore>((set, get) => ({
             embeddingDim: msg.embedding_dim ?? get().embeddingDim,
             threatScore: msg.threat_score ?? get().threatScore,
             ownerSeated: msg.owner_seated ?? get().ownerSeated,
+            edgeGlowDirection:
+              msg.shield_state === "warning" || msg.shield_state === "triggered"
+                ? nextDir
+                : get().edgeGlowActive
+                  ? get().edgeGlowDirection
+                  : "none",
           });
           syncTray(msg.shield_state);
           return;
         }
 
+        if (msg.type === "away_lock") {
+          void osApi
+            .executeShieldAction({
+              level: "L3",
+              targetApp: "",
+              muteAudio: false,
+              pauseMedia: true,
+              l3Mode: "lock",
+            })
+            .catch(() => {});
+          get().pushToast({
+            type: "info",
+            title: "已触发离座自动锁屏",
+            description: `检测到离开超过 ${msg.away_seconds} 秒，已锁定屏幕保护隐私`,
+          });
+          void get().refreshStatus();
+          return;
+        }
+
         if (msg.type === "shield_trigger") {
           const { settings } = get();
-          set({ shieldState: "triggered", shieldLocked: true, areaClearReady: false });
+          const dir: ThreatDirection =
+            msg.direction && msg.direction !== "none" ? msg.direction : "both";
+          set({
+            shieldState: "triggered",
+            shieldLocked: true,
+            areaClearReady: false,
+            edgeGlowDirection: dir,
+          });
           syncTray("triggered");
 
-          // L1 edge glow warning
+          // L1 directional edge glow radar
           if (glowTimer !== null) window.clearTimeout(glowTimer);
           set({ edgeGlowActive: true });
           if (msg.level === "L1") {
-            glowTimer = window.setTimeout(() => set({ edgeGlowActive: false }), 6000);
+            glowTimer = window.setTimeout(
+              () => set({ edgeGlowActive: false, edgeGlowDirection: "none" }),
+              6000,
+            );
           }
 
-          // L3 built-in disguise overlay when not locking OS directly
+          // L3 built-in disguise workbench when not locking OS directly
           if (msg.level === "L3" && settings.l3_mode === "disguise") {
             set({ disguiseActive: true });
+            void osApi.showMainWindow().catch(() => {});
           }
 
           // Trigger native OS cut-screen / mute / media pause / lock
-          if (msg.level !== "L1") {
+          if (msg.level === "L2") {
+            const hasTarget = settings.target_app.trim().length > 0;
+            if (!hasTarget) {
+              set({ disguiseActive: true });
+              void osApi.showMainWindow().catch(() => {});
+            } else {
+              void osApi
+                .executeShieldAction({
+                  level: msg.level,
+                  targetApp: settings.target_app,
+                  muteAudio: settings.mute_audio,
+                  pauseMedia: settings.pause_media,
+                  l3Mode: settings.l3_mode,
+                })
+                .catch((err) => {
+                  const errMsg = err instanceof Error ? err.message : String(err);
+                  if (errMsg.includes("switch_to_app:")) {
+                    set({ disguiseActive: true });
+                    void osApi.showMainWindow().catch(() => {});
+                    get().pushToast({
+                      type: "warning",
+                      title: "目标窗口切屏失败，已切换至内置伪装",
+                      description: errMsg,
+                    });
+                  } else {
+                    get().pushToast({
+                      type: "info",
+                      title: "已切屏（部分附加动作受限）",
+                      description: errMsg,
+                    });
+                  }
+                });
+            }
+          } else if (msg.level === "L3" && settings.l3_mode === "lock") {
             void osApi
               .executeShieldAction({
                 level: msg.level,
@@ -413,14 +784,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
                 get().pushToast({
                   type: "warning",
                   title: "部分系统动作执行受限",
-                  description: err instanceof Error ? err.message : "请检查系统辅助功能权限",
+                  description: err instanceof Error ? err.message : "请检查系统权限",
                 });
               });
           }
 
+          const dirLabel =
+            dir === "left" ? "左侧" : dir === "right" ? "右侧" : "画面周边";
           get().pushToast({
             type: "warning",
-            title: msg.reason === "blacklist_detected" ? "黑名单人员秒级拦截" : "检测到背后偷窥",
+            title:
+              msg.reason === "blacklist_detected"
+                ? "黑名单人员秒级拦截"
+                : `检测到${dirLabel}有人偷窥`,
             description: `已执行 ${msg.level} 防护策略`,
           });
           void get().refreshStatus();
@@ -429,7 +805,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
         if (msg.type === "area_clear") {
           // Anti-comeback: turn tray green, DO NOT auto-switch back
-          set({ shieldState: "safe", areaClearReady: true, edgeGlowActive: false });
+          set({
+            shieldState: "safe",
+            areaClearReady: true,
+            edgeGlowActive: false,
+            edgeGlowDirection: "none",
+          });
           syncTray("safe");
           get().pushToast({
             type: "success",
@@ -454,6 +835,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     void get().refreshPermissions();
     void get().refreshSidecarStatus();
+    void get().refreshMiniHudVisible();
     void loadInitial().then(() => connectWs());
     const unlistenHotkey = await osApi.onResumeHotkey(() => {
       void get().resumeShield();

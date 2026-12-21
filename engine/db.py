@@ -641,6 +641,53 @@ class Database:
             "enabled_identities": enabled_identities,
         }
 
+    def get_weekly_audit_summary(self, days: int = 7) -> list[dict[str, Any]]:
+        """Aggregate daily peeking interceptions and privacy masking counts for the last N days."""
+        n_days = max(1, min(30, int(days)))
+        today = datetime.now(timezone.utc).astimezone().date()
+        weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        dates = [today - timedelta(days=offset) for offset in range(n_days - 1, -1, -1)]
+        start_prefix = dates[0].isoformat()
+
+        buckets: dict[str, dict[str, int]] = {
+            d.isoformat(): {"peeking_count": 0, "masked_count": 0} for d in dates
+        }
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT substr(created_at, 1, 10) AS day_key,
+                       event_type,
+                       stranger_count
+                FROM privacy_events
+                WHERE substr(created_at, 1, 10) >= ?
+                """,
+                (start_prefix,),
+            ).fetchall()
+
+        for r in rows:
+            day_key = str(r["day_key"])
+            if day_key not in buckets:
+                continue
+            ev_type = str(r["event_type"])
+            if ev_type == "mosaic_export":
+                buckets[day_key]["masked_count"] += max(0, int(r["stranger_count"]))
+            elif ev_type in ("peeking_l1", "peeking_l2", "peeking_l3", "blacklist_alert"):
+                buckets[day_key]["peeking_count"] += 1
+
+        summary: list[dict[str, Any]] = []
+        for d in dates:
+            key = d.isoformat()
+            label = "今天" if d == today else weekdays[d.weekday()]
+            summary.append(
+                {
+                    "date": key,
+                    "label": label,
+                    "peeking_count": buckets[key]["peeking_count"],
+                    "masked_count": buckets[key]["masked_count"],
+                }
+            )
+        return summary
+
     def export_events_csv(self) -> bytes:
         """Return UTF-8-SIG encoded CSV bytes for Excel compatibility."""
         events, _ = self.list_privacy_events(limit=2000, offset=0)

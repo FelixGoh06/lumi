@@ -47,6 +47,13 @@ pub fn execute_shield_action(
     }
 
     let mut errors: Vec<String> = Vec::new();
+    // Execute window switch FIRST so screen protection happens immediately with 0ms delay
+    if level == "L2" && !target_app.trim().is_empty() {
+        if let Err(e) = platform_impl::switch_to_app(target_app) {
+            errors.push(format!("switch_to_app: {e}"));
+        }
+    }
+
     if mute_audio {
         if let Err(e) = platform_impl::mute_system_audio() {
             errors.push(format!("mute: {e}"));
@@ -61,10 +68,6 @@ pub fn execute_shield_action(
     if level == "L3" && l3_mode == "lock" {
         if let Err(e) = platform_impl::lock_screen() {
             errors.push(format!("lock: {e}"));
-        }
-    } else if level == "L2" && !target_app.trim().is_empty() {
-        if let Err(e) = platform_impl::switch_to_app(target_app) {
-            errors.push(format!("switch_to_app: {e}"));
         }
     }
 

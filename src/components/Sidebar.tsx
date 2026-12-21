@@ -1,12 +1,14 @@
-import { motion } from "framer-motion";
-import type { ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import prismBotIcon from "../assets/prism-bot.png";
 import { useAppStore } from "../stores/useAppStore";
 import type { PageRoute, PrismAccent, PrismTheme } from "../types";
+import { AppleSwitch } from "./AppleSwitch";
 import {
   PrismAuditIcon,
   PrismIdentitiesIcon,
   PrismOverviewIcon,
+  PrismSettingsIcon,
   PrismShieldIcon,
   PrismStudioIcon,
 } from "./PrismIcons";
@@ -28,21 +30,20 @@ const NAV_ITEMS: NavItem[] = [
 const THEME_SWATCHES: { id: PrismTheme; label: string; bg: string; ring: string }[] = [
   {
     id: "system",
-    label: "跟随系统",
-    bg: "linear-gradient(135deg, #f6f8fc 50%, #14151a 50%)",
+    label: "自动",
+    bg: "linear-gradient(135deg, #f3f4f6 50%, #111318 50%)",
     ring: "rgba(100,116,139,0.45)",
   },
-  { id: "crystal", label: "水晶白", bg: "#f6f8fc", ring: "rgba(15,23,42,0.26)" },
-  { id: "alabaster", label: "暖雪白", bg: "#faf7f2", ring: "rgba(68,52,36,0.28)" },
-  { id: "obsidian", label: "黑曜石", bg: "#0e0e11", ring: "rgba(255,255,255,0.28)" },
-  { id: "charcoal", label: "暖炭黑", bg: "#241f1b", ring: "rgba(244,232,214,0.34)" },
+  { id: "crystal", label: "浅色", bg: "#f3f4f6", ring: "rgba(15,23,42,0.22)" },
+  { id: "alabaster", label: "暖纸", bg: "#f5f2ec", ring: "rgba(68,52,36,0.24)" },
+  { id: "obsidian", label: "深色", bg: "#0e0f12", ring: "rgba(255,255,255,0.25)" },
 ];
 
 const ACCENT_DOTS: { id: PrismAccent; label: string; color: string }[] = [
-  { id: "cobalt", label: "Cobalt", color: "#60a5fa" },
-  { id: "iris", label: "Iris", color: "#a78bfa" },
-  { id: "amber", label: "Amber", color: "#f2b84b" },
-  { id: "mono", label: "Mono", color: "#94a3b8" },
+  { id: "cobalt", label: "海蓝", color: "#3b82f6" },
+  { id: "iris", label: "鸢尾", color: "#8b5cf6" },
+  { id: "amber", label: "琥珀", color: "#f59e0b" },
+  { id: "mono", label: "石墨", color: "#64748b" },
 ];
 
 const SPRING = { type: "spring" as const, stiffness: 420, damping: 32 };
@@ -55,6 +56,29 @@ export function Sidebar() {
   const prismAccent = useAppStore((s) => s.prismAccent);
   const setPrismAccent = useAppStore((s) => s.setPrismAccent);
   const shieldState = useAppStore((s) => s.shieldState);
+  const miniHudVisible = useAppStore((s) => s.miniHudVisible);
+  const toggleMiniHud = useAppStore((s) => s.toggleMiniHud);
+
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPopoverOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [popoverOpen]);
 
   const dotColor =
     shieldState === "triggered"
@@ -64,34 +88,39 @@ export function Sidebar() {
         : "bg-[var(--status-ok)]";
 
   return (
-    <aside className="prism-sidebar flex h-full w-[232px] shrink-0 flex-col justify-between select-none">
+    <aside className="prism-sidebar flex h-full w-[226px] shrink-0 flex-col justify-between select-none">
       <div>
         {/* macOS overlay traffic lights spacer & drag zone */}
-        <div className="titlebar-drag h-11 w-full" />
+        <div data-tauri-drag-region className="titlebar-drag h-11 w-full" />
 
-        {/* Grokbot-style Prism Bot Brand Header */}
-        <div className="mb-6 flex items-center gap-3 px-4">
-          <div className="relative h-10 w-10 shrink-0">
+        {/* Grokbot-style Lumi Brand Header */}
+        <div
+          data-tauri-drag-region
+          className="titlebar-drag mb-6 flex items-center gap-3 px-4"
+        >
+          <div className="pointer-events-none relative h-10 w-10 shrink-0">
             <img
               src={prismBotIcon}
               alt="Lumi"
-              className="h-10 w-10 rounded-[11px] border border-[var(--prism-hairline-strong)] object-cover shadow-sm"
+              className="h-10 w-10 rounded-[11px] border border-[var(--border-crisp)] object-cover"
             />
+            {/* Online indicator with crisp 2.5px sidebar-matched ring buffer */}
             <span
-              className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--prism-rail)] ${dotColor}`}
+              className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ${dotColor}`}
+              style={{ boxShadow: "0 0 0 2.5px var(--prism-rail)" }}
             />
           </div>
-          <div className="min-w-0">
-            <div className="truncate text-[14px] leading-tight font-semibold tracking-tight text-[var(--ink-primary)]">
+          <div className="pointer-events-none min-w-0">
+            <div className="truncate text-[14.5px] leading-tight font-semibold tracking-tight text-[var(--ink-primary)]">
               Lumi
             </div>
-            <div className="mt-0.5 truncate text-[10.5px] text-[var(--ink-muted)]">
+            <div className="mt-0.5 truncate text-[11px] font-normal text-[var(--ink-muted)]">
               离线隐私守护
             </div>
           </div>
         </div>
 
-        {/* Navigation Rail with Obsidian Prism Vertical Optical Blade */}
+        {/* Navigation Rail */}
         <nav className="flex flex-col gap-1 px-2.5">
           {NAV_ITEMS.map((item) => {
             const active = activePage === item.id;
@@ -111,7 +140,7 @@ export function Sidebar() {
                     <motion.span
                       layoutId="sidebar-active-surface"
                       transition={SPRING}
-                      className="absolute inset-0 rounded-[10px] border border-[var(--prism-hairline)] bg-[var(--rail-active-bg)]"
+                      className="absolute inset-0 rounded-[10px] border border-[var(--border-crisp)] bg-[var(--rail-active-bg)]"
                     />
                     <motion.span
                       layoutId="sidebar-active-blade"
@@ -129,65 +158,123 @@ export function Sidebar() {
         </nav>
       </div>
 
-      {/* Footer: 4-Theme / 4-Accent Optical Switcher + Local ONNX Status */}
-      <div className="space-y-2.5 p-3">
-        <div className="prism-surface rounded-[12px] px-3 py-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10.5px] font-medium text-[var(--ink-muted)]">主题棱镜</span>
-            <div className="flex items-center gap-1.5">
-              {THEME_SWATCHES.map((t) => {
-                const selected = prismTheme === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    title={t.label}
-                    aria-label={t.label}
-                    onClick={() => setPrismTheme(t.id)}
-                    style={{
-                      background: t.bg,
-                      boxShadow: selected
-                        ? `0 0 0 1.5px var(--prism-accent), 0 0 0 3px var(--prism-rail)`
-                        : `inset 0 0 0 1px ${t.ring}`,
-                    }}
-                    className="h-4 w-4 cursor-pointer rounded-full transition-transform hover:scale-110"
-                  />
-                );
-              })}
-            </div>
-          </div>
-          <div className="mt-2 flex items-center justify-between border-t border-[var(--prism-hairline)] pt-2">
-            <span className="text-[10.5px] font-medium text-[var(--ink-muted)]">光学色泽</span>
-            <div className="flex items-center gap-2">
-              {ACCENT_DOTS.map((a) => {
-                const selected = prismAccent === a.id;
-                return (
-                  <button
-                    key={a.id}
-                    type="button"
-                    title={a.label}
-                    aria-label={a.label}
-                    onClick={() => setPrismAccent(a.id)}
-                    style={{
-                      background: a.color,
-                      boxShadow: selected
-                        ? `0 0 0 2px var(--prism-rail), 0 0 0 3.5px ${a.color}`
-                        : "none",
-                      opacity: selected ? 1 : 0.65,
-                    }}
-                    className="h-2.5 w-2.5 cursor-pointer rounded-full transition-all hover:scale-125 hover:opacity-100"
-                  />
-                );
-              })}
-            </div>
-          </div>
-        </div>
+      {/* Minimalist Footer with Theme Popover */}
+      <div ref={popoverRef} className="relative p-3">
+        <AnimatePresence>
+          {popoverOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 8, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.97 }}
+              transition={{ duration: 0.16 }}
+              className="prism-popover absolute right-3 bottom-14 left-3 z-50 space-y-3 rounded-[14px] p-3.5"
+            >
+              <div>
+                <div className="mb-2 text-[11px] font-medium text-[var(--ink-muted)]">
+                  外观主题
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {THEME_SWATCHES.map((t) => {
+                    const selected =
+                      prismTheme === t.id || (t.id === "obsidian" && prismTheme === "charcoal");
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setPrismTheme(t.id)}
+                        className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-[9px] border px-1.5 py-2 text-[11px] font-medium transition-colors ${
+                          selected
+                            ? "border-[var(--prism-accent)] bg-[var(--prism-accent-soft)] text-[var(--ink-primary)]"
+                            : "border-transparent text-[var(--ink-muted)] hover:bg-[var(--prism-hover)] hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span
+                          className="h-4 w-4 rounded-full"
+                          style={{
+                            background: t.bg,
+                            boxShadow: `inset 0 0 0 1px ${t.ring}`,
+                          }}
+                        />
+                        <span>{t.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-        <div className="prism-surface flex items-center gap-2 rounded-[12px] px-3 py-2.5">
-          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
-          <span className="truncate text-[11px] font-medium text-[var(--ink-secondary)]">
-            离线运行 · 数据仅存本机
-          </span>
+              <div className="border-t border-[var(--border-crisp)] pt-3">
+                <div className="mb-2 text-[11px] font-medium text-[var(--ink-muted)]">
+                  强调色
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  {ACCENT_DOTS.map((a) => {
+                    const selected = prismAccent === a.id;
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        title={a.label}
+                        aria-label={a.label}
+                        onClick={() => setPrismAccent(a.id)}
+                        className={`flex flex-1 cursor-pointer flex-col items-center gap-1 rounded-[8px] py-1.5 transition-colors ${
+                          selected ? "bg-[var(--rail-active-bg)]" : "hover:bg-[var(--prism-hover)]"
+                        }`}
+                      >
+                        <span
+                          className="h-3.5 w-3.5 rounded-full"
+                          style={{
+                            background: a.color,
+                            boxShadow: selected
+                              ? `0 0 0 2px var(--prism-card-solid), 0 0 0 3.5px ${a.color}`
+                              : "none",
+                          }}
+                        />
+                        <span className="text-[10px] font-medium text-[var(--ink-muted)]">
+                          {a.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--border-crisp)] pt-3">
+                <div>
+                  <div className="text-[11.5px] font-medium text-[var(--ink-primary)]">
+                    灵动小胶囊
+                  </div>
+                  <div className="text-[10.5px] text-[var(--ink-muted)]">
+                    桌面置顶状态浮窗
+                  </div>
+                </div>
+                <AppleSwitch
+                  size="sm"
+                  checked={miniHudVisible}
+                  onChange={(v) => void toggleMiniHud(v)}
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="flex items-center justify-between rounded-[11px] border border-[var(--border-crisp)] bg-[var(--prism-surface)] px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2 text-[11.5px] font-medium text-[var(--ink-secondary)]">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-ok)]" />
+            <span className="truncate">完全离线 · 仅存本机</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPopoverOpen((v) => !v)}
+            aria-label="外观与悬浮设置"
+            title="外观主题与灵动小胶囊"
+            className={`flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-colors ${
+              popoverOpen
+                ? "bg-[var(--prism-accent-soft)] text-[var(--prism-accent)]"
+                : "text-[var(--ink-muted)] hover:bg-[var(--prism-hover)] hover:text-[var(--ink-primary)]"
+            }`}
+          >
+            <PrismSettingsIcon className="h-4 w-4" />
+          </button>
         </div>
       </div>
     </aside>

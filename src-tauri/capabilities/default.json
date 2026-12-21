@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for Prism Shield main window",
-  "windows": ["main"],
+  "windows": ["main", "hud"],
   "permissions": [
     "core:default",
     "core:window:default",
@@ -15,6 +15,7 @@
     "core:window:allow-hide",
     "core:window:allow-set-focus",
     "core:window:allow-start-dragging",
+    "core:window:allow-set-always-on-top",
     "autostart:default",
     "global-shortcut:default"
   ]

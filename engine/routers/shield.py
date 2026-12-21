@@ -29,6 +29,17 @@ def patch_settings(payload: AppSettingsPatch, request: Request) -> AppSettings:
         rt.camera.set_camera_index(updated.camera_index)
     if payload.gpu_acceleration is not None:
         rt.apply_gpu_setting(updated.gpu_acceleration)
+    if any(
+        val is not None
+        for val in (
+            payload.shield_enabled,
+            payload.shield_level,
+            payload.l3_mode,
+            payload.target_app,
+            payload.anti_comeback,
+        )
+    ):
+        rt.shield_engine.reset_lock()
     rt.ws_hub.broadcast_from_thread(rt.get_telemetry())
     return updated
 

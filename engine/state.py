@@ -23,6 +23,7 @@ from engine.services.virtual_cam import VirtualCameraService
 from engine.vision.blur import apply_privacy_mask
 from engine.vision.camera import AdaptiveCamera
 from engine.vision.detector import PersonFaceDetector
+from engine.vision.overlay import draw_shield_overlays
 from engine.vision.quality import assess_face_quality, enhance_for_detection
 from engine.vision.recognizer import FaceRecognizer
 from engine.vision.tracker import AntiFlickerTracker, Track, TrackDetection, compute_iou
@@ -31,10 +32,10 @@ logger = logging.getLogger(__name__)
 
 
 class WebSocketHub:
-    """Thread-safe broadcast hub for FastAPI WebSocket clients."""
+    """Thread-safe broadcast hub for FastAPI WebSocket clients with per-client send locks."""
 
     def __init__(self) -> None:
-        self._clients: set[WebSocket] = set()
+        self._clients: dict[WebSocket, asyncio.Lock] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._lock = threading.Lock()
 
@@ -44,25 +45,43 @@ class WebSocketHub:
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
         with self._lock:
-            self._clients.add(ws)
+            self._clients[ws] = asyncio.Lock()
 
     def disconnect(self, ws: WebSocket) -> None:
         with self._lock:
-            self._clients.discard(ws)
+            self._clients.pop(ws, None)
+
+    async def send_to(self, ws: WebSocket, payload: dict[str, Any]) -> bool:
+        with self._lock:
+            client_lock = self._clients.get(ws)
+        if client_lock is None:
+            return False
+        try:
+            async with client_lock:
+                await ws.send_json(payload)
+            return True
+        except Exception:
+            self.disconnect(ws)
+            return False
 
     async def broadcast_async(self, payload: dict[str, Any]) -> None:
         with self._lock:
-            targets = list(self._clients)
+            targets = list(self._clients.items())
         stale: list[WebSocket] = []
-        for ws in targets:
+        for ws, client_lock in targets:
             try:
-                await ws.send_json(payload)
+                async with client_lock:
+                    await ws.send_json(payload)
             except Exception:
                 stale.append(ws)
         if stale:
             with self._lock:
                 for ws in stale:
-                    self._clients.discard(ws)
+                    self._clients.pop(ws, None)
+
+    def client_count(self) -> int:
+        with self._lock:
+            return len(self._clients)
 
     def broadcast_from_thread(self, payload: dict[str, Any]) -> None:
         loop = self._loop
@@ -72,19 +91,6 @@ class WebSocketHub:
             if not self._clients:
                 return
         asyncio.run_coroutine_threadsafe(self.broadcast_async(payload), loop)
-
-
-def _draw_label_box(
-    frame: np.ndarray,
-    bbox: tuple[int, int, int, int],
-    color: tuple[int, int, int],
-    label: str,
-) -> None:
-    x1, y1, x2, y2 = bbox
-    cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
-    text_y = max(20, y1 - 8)
-    cv2.putText(frame, label, (x1, text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (0, 0, 0), 3, cv2.LINE_AA)
-    cv2.putText(frame, label, (x1, text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.52, color, 1, cv2.LINE_AA)
 
 
 def _render_placeholder_frame(message: str, width: int = 640, height: int = 360) -> bytes:
@@ -115,6 +121,7 @@ class EngineRuntime:
         self.start_camera = start_camera
 
         self._stop_event = threading.Event()
+        self._tracker_reset_pending = threading.Event()
         self._worker_thread: threading.Thread | None = None
         self._cleanup_thread: threading.Thread | None = None
         self._frame_lock = threading.Lock()
@@ -209,6 +216,10 @@ class EngineRuntime:
         self.camera.release()
         self.db.close()
 
+    def request_tracker_reset(self) -> None:
+        """Schedule tracker state reset before the next vision loop frame."""
+        self._tracker_reset_pending.set()
+
     def register_stream_viewer(self, mode: str) -> None:
         with self._viewer_lock:
             self._stream_viewers[mode] = self._stream_viewers.get(mode, 0) + 1
@@ -277,6 +288,7 @@ class EngineRuntime:
             "embedding_dim": self.recognizer.embedding_dim,
             "threat_score": round(self.shield_engine.threat_score, 1),
             "owner_seated": self.shield_engine.owner_seated,
+            "threat_direction": self.shield_engine.threat_direction,
         }
 
     def _cleanup_loop(self) -> None:
@@ -336,6 +348,10 @@ class EngineRuntime:
             )
             self._person_counter += 1
 
+            if self._tracker_reset_pending.is_set():
+                self._tracker_reset_pending.clear()
+                self.tracker.reset()
+
             tracks: list[Track] = []
             if should_run_infer:
                 # Run YOLO person pre-check every 6th inference frame for responsive tracking on x86_64 CPU
@@ -344,6 +360,8 @@ class EngineRuntime:
 
                 det_frame = enhance_for_detection(frame)
                 faces = self.detector.detect_faces(det_frame)
+                if self.detector.yolo_ready and len(faces) == 0 and self._person_counter % 3 == 0:
+                    self._last_persons = self.detector.detect_persons(frame)
                 detections: list[TrackDetection] = []
                 run_full_refresh = (self._person_counter % 3 == 0)
 
@@ -480,28 +498,7 @@ class EngineRuntime:
             if want_shield:
                 shield_frame = frame.copy()
                 if not settings.stealth_preview:
-                    for p in decision.unmatched_persons:
-                        _draw_label_box(shield_frame, p.bbox, (0, 165, 255), "PERSON")
-                    for tr in tracks:
-                        if tr.role_type in ("owner", "trusted"):
-                            color = (88, 209, 48)
-                            label = f"{tr.role_type.upper()} (SEATED)" if tr.identity_held else f"{tr.role_type.upper()} {tr.similarity:.2f}"
-                        elif tr.role_type == "blacklist":
-                            color = (58, 69, 255)
-                            label = f"BLACKLIST {tr.similarity:.2f}"
-                        elif tr.intent_label == "owner_seated":
-                            color = (88, 209, 48)
-                            label = "OWNER (SEATED)"
-                        elif tr.intent_label == "passing":
-                            color = (190, 170, 130)
-                            label = "PASSING"
-                        elif tr.intent_label == "peeking":
-                            color = (58, 69, 255)
-                            label = f"PEEKING {int(round(decision.threat_score))}%"
-                        else:
-                            color = (0, 165, 255)
-                            label = f"WATCHING {tr.similarity:.2f}"
-                        _draw_label_box(shield_frame, tr.bbox, color, label)
+                    draw_shield_overlays(shield_frame, tracks, decision, settings)
                 ok_s, buf_s = cv2.imencode(".jpg", shield_frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
                 if ok_s:
                     buf_s_bytes = buf_s.tobytes()
@@ -524,11 +521,19 @@ class EngineRuntime:
                 self._fps = fps_ema
                 self._detected_faces = [tr.to_dict() for tr in tracks if tr.lost_frames == 0]
 
-            # 0-delay push for shield trigger / area clear
+            # 0-delay push for shield trigger / area clear / away auto-lock
             if decision.trigger_event is not None:
+                logger.info(
+                    "Broadcast shield_trigger level=%s reason=%s to %d ws client(s)",
+                    decision.trigger_event.get("level"),
+                    decision.trigger_event.get("reason"),
+                    self.ws_hub.client_count(),
+                )
                 self.ws_hub.broadcast_from_thread(decision.trigger_event)
             if decision.area_clear_event is not None:
                 self.ws_hub.broadcast_from_thread(decision.area_clear_event)
+            if decision.away_lock_event is not None:
+                self.ws_hub.broadcast_from_thread(decision.away_lock_event)
 
             # 200ms telemetry heartbeat
             if now - self._last_telemetry_push >= 0.2:

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppleSelect } from "../components/AppleSelect";
 import { AppleSwitch } from "../components/AppleSwitch";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { PageHeader } from "../components/PageHeader";
 import {
   PrismAlertIcon,
   PrismBotFace,
@@ -15,7 +16,7 @@ import {
 } from "../components/PrismIcons";
 import { engineApi, mediaUrl } from "../services/api";
 import { useAppStore } from "../stores/useAppStore";
-import type { EventType, PrivacyEvent } from "../types";
+import type { EventType, PrivacyEvent, WeeklyAuditDay } from "../types";
 
 const SPRING = { type: "spring" as const, stiffness: 400, damping: 32 };
 
@@ -41,6 +42,7 @@ function formatActionTaken(raw: string): string {
     .map((part) => {
       if (part === "edge_glow_alert") return "屏幕边缘光晕提醒";
       if (part === "screen_lock") return "已锁定系统屏幕";
+      if (part === "away_auto_lock") return "离座 15 秒自动锁屏";
       if (part === "disguise_overlay") return "已展开伪装遮罩";
       if (part === "muted") return "已静音";
       if (part === "media_paused") return "已暂停播放";
@@ -68,9 +70,19 @@ export function AuditLog() {
 
   const [eventType, setEventType] = useState("");
   const [events, setEvents] = useState<PrivacyEvent[]>([]);
+  const [weekly, setWeekly] = useState<WeeklyAuditDay[]>([]);
   const [previewEvent, setPreviewEvent] = useState<PrivacyEvent | null>(null);
   const [deletingIds, setDeletingIds] = useState<Record<number, boolean>>({});
   const [clearOpen, setClearOpen] = useState(false);
+
+  const loadWeekly = useCallback(async () => {
+    try {
+      const data = await engineApi.getWeeklySummary(7);
+      setWeekly(data);
+    } catch {
+      // Engine may be initializing
+    }
+  }, []);
 
   const loadEvents = useCallback(async () => {
     try {
@@ -86,7 +98,8 @@ export function AuditLog() {
 
   useEffect(() => {
     void loadEvents();
-  }, [loadEvents]);
+    void loadWeekly();
+  }, [loadEvents, loadWeekly]);
 
   useEffect(() => {
     if (!previewEvent) return;
@@ -107,6 +120,7 @@ export function AuditLog() {
         setPreviewEvent(null);
       }
       void refreshStatus();
+      void loadWeekly();
       pushToast({
         type: "success",
         title: "已删除该条记录",
@@ -132,6 +146,7 @@ export function AuditLog() {
       setEvents([]);
       setPreviewEvent(null);
       void refreshStatus();
+      void loadWeekly();
       pushToast({
         type: "success",
         title: "审计日志已清空",
@@ -156,6 +171,13 @@ export function AuditLog() {
       })
     : null;
 
+  const maxBarValue = Math.max(
+    1,
+    ...weekly.map((d) => d.peeking_count + d.masked_count),
+  );
+  const weeklyPeekingTotal = weekly.reduce((sum, d) => sum + d.peeking_count, 0);
+  const weeklyMaskedTotal = weekly.reduce((sum, d) => sum + d.masked_count, 0);
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
@@ -163,13 +185,89 @@ export function AuditLog() {
       transition={SPRING}
       className="space-y-5"
     >
-      <div>
-        <h1 className="text-[22px] font-semibold tracking-tight text-[var(--ink-primary)]">
-          安全审计日志
-        </h1>
-        <p className="mt-1 text-[13px] text-[var(--ink-muted)]">
-          抓拍缩略图默认模糊防社死，悬停预览、点击放大查看；支持单条删除与 24 小时自动焚毁
-        </p>
+      <PageHeader
+        title="安全审计日志"
+        subtitle="抓拍缩略图默认模糊防社死，支持点击放大与自动焚毁"
+      />
+
+      {/* Weekly Privacy Protection Mini Bar Chart */}
+      <div className="prism-card rounded-[16px] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[14.5px] font-semibold text-[var(--ink-primary)]">
+              本周隐私防护趋势
+            </h2>
+            <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
+              统计近 7 天偷窥拦截与视频脱敏保护次数
+            </p>
+          </div>
+          <div className="flex items-center gap-4 text-[12px] tabular-nums">
+            <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)]">
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-[var(--status-danger)]" />
+              拦截 <strong className="font-semibold text-[var(--ink-primary)]">{weeklyPeekingTotal}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)]">
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-[var(--prism-accent)]" />
+              脱敏 <strong className="font-semibold text-[var(--ink-primary)]">{weeklyMaskedTotal}</strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-5 grid h-28 grid-cols-7 items-end gap-2.5">
+          {(weekly.length > 0
+            ? weekly
+            : [
+                { date: "1", label: "周一", peeking_count: 0, masked_count: 0 },
+                { date: "2", label: "周二", peeking_count: 0, masked_count: 0 },
+                { date: "3", label: "周三", peeking_count: 0, masked_count: 0 },
+                { date: "4", label: "周四", peeking_count: 0, masked_count: 0 },
+                { date: "5", label: "周五", peeking_count: 0, masked_count: 0 },
+                { date: "6", label: "周六", peeking_count: 0, masked_count: 0 },
+                { date: "7", label: "今天", peeking_count: 0, masked_count: 0 },
+              ]
+          ).map((day) => {
+            const total = day.peeking_count + day.masked_count;
+            const peekPct = total > 0 ? Math.max(8, (day.peeking_count / maxBarValue) * 100) : 0;
+            const maskPct = total > 0 ? Math.max(8, (day.masked_count / maxBarValue) * 100) : 0;
+            return (
+              <div
+                key={day.date}
+                title={`${day.label}：拦截 ${day.peeking_count} 次 · 脱敏 ${day.masked_count} 人次`}
+                className="group flex h-full flex-col items-center justify-end gap-1.5"
+              >
+                <div className="relative flex h-20 w-full max-w-[32px] flex-col justify-end overflow-hidden rounded-[6px] bg-[var(--prism-recessed)] p-[2px]">
+                  {total === 0 ? (
+                    <div className="h-[3px] w-full rounded-full bg-[var(--border-crisp)]" />
+                  ) : (
+                    <div className="flex h-full w-full flex-col justify-end gap-[2px]">
+                      {day.masked_count > 0 && (
+                        <div
+                          className="w-full rounded-[4px] bg-[var(--prism-accent)] transition-all duration-300"
+                          style={{ height: `${Math.min(100, maskPct)}%` }}
+                        />
+                      )}
+                      {day.peeking_count > 0 && (
+                        <div
+                          className="w-full rounded-[4px] bg-[var(--status-danger)] transition-all duration-300"
+                          style={{ height: `${Math.min(100, peekPct)}%` }}
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+                <span
+                  className={`text-[11px] tabular-nums ${
+                    day.label === "今天"
+                      ? "font-semibold text-[var(--ink-primary)]"
+                      : "text-[var(--ink-muted)]"
+                  }`}
+                >
+                  {day.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Toolbar */}

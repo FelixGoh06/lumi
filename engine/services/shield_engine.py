@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -28,16 +29,32 @@ class _ExtraBodyState:
     last_seen_ts: float
     pos_history: list[tuple[float, float]] = field(default_factory=list)
     area_history: list[tuple[float, float]] = field(default_factory=list)
+    stationary_anchor: tuple[float, float] | None = None
+    stationary_since: float = 0.0
+    is_static_seat: bool = False
 
     def update(self, bbox: tuple[int, int, int, int], now: float, frame_w: float, frame_h: float) -> None:
         self.bbox = bbox
         self.last_seen_ts = now
         cx_norm = ((bbox[0] + bbox[2]) * 0.5) / max(1.0, frame_w)
+        cy_norm = ((bbox[1] + bbox[3]) * 0.5) / max(1.0, frame_h)
         area_ratio = float(max(0, bbox[2] - bbox[0]) * max(0, bbox[3] - bbox[1])) / max(1.0, frame_w * frame_h)
         self.pos_history.append((now, cx_norm))
         self.area_history.append((now, area_ratio))
         self.pos_history = [p for p in self.pos_history if (now - p[0]) <= 1.2]
         self.area_history = [a for a in self.area_history if (now - a[0]) <= 1.5]
+        if self.stationary_anchor is None:
+            self.stationary_anchor = (cx_norm, cy_norm)
+            self.stationary_since = now
+        else:
+            drift = math.hypot(cx_norm - self.stationary_anchor[0], cy_norm - self.stationary_anchor[1])
+            if drift > 0.045 or self.is_approaching(now):
+                self.stationary_anchor = (cx_norm, cy_norm)
+                self.stationary_since = now
+                self.is_static_seat = False
+
+    def stationary_seconds(self, now: float) -> float:
+        return max(0.0, now - self.stationary_since)
 
     def horizontal_speed(self, now: float) -> float:
         pts = [p for p in self.pos_history if (now - p[0]) <= 1.2]
@@ -63,12 +80,16 @@ class ShieldDecision:
     shield_state: str  # safe | warning | triggered
     trigger_event: dict[str, Any] | None = None
     area_clear_event: dict[str, Any] | None = None
+    away_lock_event: dict[str, Any] | None = None
     stranger_count: int = 0
     blacklist_detected: bool = False
     unmatched_persons: list[PersonDetection] = field(default_factory=list)
     passing_persons: list[PersonDetection] = field(default_factory=list)
+    background_persons: list[PersonDetection] = field(default_factory=list)
     threat_score: float = 0.0
     owner_seated: bool = False
+    seated_owner_name: str = ""
+    threat_direction: str = "none"  # none | left | right | both
 
 
 class ShieldEngine:
@@ -79,6 +100,8 @@ class ShieldEngine:
     OWNER_LEAVE_SECONDS = 4.5
     PASSING_SPEED_THRESHOLD = 0.22  # screen widths / sec
     FACING_YAW_THRESHOLD = 0.42
+    CLOSE_LOOM_BODY_RATIO = 0.14  # looming right behind shoulder triggers even without visible face
+    STATIC_SEAT_SECONDS = 3.5     # stationary faceless body promoted to background neighbor seat
     DECAY_RATE_PER_SEC = 120.0
     WARNING_SCORE_THRESHOLD = 45.0
 
@@ -86,18 +109,23 @@ class ShieldEngine:
         self.db = db
         self.shield_locked = False
         self.area_clear_notified = False
+        self._rearmed_after_clear = False
         self._clear_since_ts: float | None = None
         self._last_snapshot_ts = -999.0
         self._shield_state = "safe"
 
         # Foreground owner seat anchor (prevents slouching/half-head false alarms)
         self._owner_seated = False
+        self._last_owner_name = ""
         self._last_owner_body_bbox: tuple[int, int, int, int] | None = None
         self._last_owner_face_bbox: tuple[int, int, int, int] | None = None
         self._scene_empty_since: float | None = None
+        self._had_presence_since_lock = False
+        self._away_locked = False
 
-        # Leaky-bucket intent score (0..100)
+        # Leaky-bucket intent score (0..100) & directional radar
         self._threat_score = 0.0
+        self._threat_direction = "none"
         self._last_eval_ts: float | None = None
 
         # Lightweight extra body kinematics tracker
@@ -116,13 +144,33 @@ class ShieldEngine:
     def threat_score(self) -> float:
         return self._threat_score
 
+    @property
+    def threat_direction(self) -> str:
+        return self._threat_direction
+
     def reset_lock(self) -> None:
-        """Called explicitly by user resume hotkey or /api/shield/resume."""
+        """Called explicitly by user resume hotkey, setting changes, or /api/shield/resume."""
         self.shield_locked = False
         self.area_clear_notified = False
+        self._rearmed_after_clear = False
         self._clear_since_ts = None
         self._threat_score = 0.0
+        self._threat_direction = "none"
+        self._away_locked = False
         self._shield_state = "safe"
+
+    @staticmethod
+    def _compute_direction(x_centers_norm: list[float]) -> str:
+        if not x_centers_norm:
+            return "none"
+        has_left = any(cx < 0.42 for cx in x_centers_norm)
+        has_right = any(cx > 0.58 for cx in x_centers_norm)
+        has_center = any(0.42 <= cx <= 0.58 for cx in x_centers_norm)
+        if has_center or (has_left and has_right):
+            return "both"
+        if has_left:
+            return "left"
+        return "right"
 
     def _save_snapshot(self, frame: np.ndarray | None, now_mono: float) -> str | None:
         if frame is None or (now_mono - self._last_snapshot_ts) < self.SNAPSHOT_COOLDOWN_SECONDS:
@@ -146,8 +194,10 @@ class ShieldEngine:
         frame_w: float,
         frame_h: float,
     ) -> list[tuple[PersonDetection, _ExtraBodyState]]:
-        # Prune stale extra body tracks (> 1.5s unseen)
-        self._extra_bodies = [b for b in self._extra_bodies if (now - b.last_seen_ts) <= 1.5]
+        # Prune stale extra body tracks (> 1.5s unseen, or > 4.0s for confirmed static neighbor seats)
+        self._extra_bodies = [
+            b for b in self._extra_bodies if (now - b.last_seen_ts) <= (4.0 if b.is_static_seat else 1.5)
+        ]
         matched: list[tuple[PersonDetection, _ExtraBodyState]] = []
         used_state_ids: set[int] = set()
 
@@ -194,6 +244,7 @@ class ShieldEngine:
 
         if not settings.shield_enabled:
             self._threat_score = max(0.0, self._threat_score - self.DECAY_RATE_PER_SEC * dt)
+            self._threat_direction = "none"
             self._clear_since_ts = None
             if not self.shield_locked:
                 self._shield_state = "safe"
@@ -201,6 +252,8 @@ class ShieldEngine:
                 shield_state=self._shield_state,
                 threat_score=round(self._threat_score, 1),
                 owner_seated=self._owner_seated,
+                seated_owner_name=self._last_owner_name,
+                threat_direction="none",
             )
 
         h, w = frame_shape[:2]
@@ -226,6 +279,8 @@ class ShieldEngine:
                 track.intent_label = "owner_seated"
                 whitelist_tracks.append(track)
                 self._owner_seated = True
+                if track.name and track.name != "陌生人":
+                    self._last_owner_name = track.name
                 self._last_owner_face_bbox = track.bbox
             elif track.role_type == "blacklist":
                 if ratio >= face_min_ratio * 0.5:
@@ -244,16 +299,40 @@ class ShieldEngine:
                 else:
                     track.intent_label = "passing"
 
-        # Track whether the scene is genuinely empty to release the owner seat anchor
+        # Track whether the scene is genuinely empty to release the owner seat anchor and power away auto-lock
+        away_lock_event: dict[str, Any] | None = None
         if not active_tracks and not close_persons:
             if self._scene_empty_since is None:
                 self._scene_empty_since = now
-            elif (now - self._scene_empty_since) >= self.OWNER_LEAVE_SECONDS:
-                self._owner_seated = False
-                self._last_owner_body_bbox = None
-                self._last_owner_face_bbox = None
+            else:
+                empty_dur = now - self._scene_empty_since
+                if empty_dur >= self.OWNER_LEAVE_SECONDS:
+                    self._owner_seated = False
+                    self._last_owner_name = ""
+                    self._last_owner_body_bbox = None
+                    self._last_owner_face_bbox = None
+                if (
+                    settings.away_auto_lock
+                    and self._had_presence_since_lock
+                    and not self._away_locked
+                    and empty_dur >= float(settings.away_lock_seconds)
+                ):
+                    self._away_locked = True
+                    self.db.create_privacy_event(
+                        event_type="peeking_l3",
+                        stranger_count=0,
+                        action_taken="away_auto_lock",
+                        snapshot_path=None,
+                    )
+                    away_lock_event = {
+                        "type": "away_lock",
+                        "away_seconds": int(round(settings.away_lock_seconds)),
+                        "timestamp": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+                    }
         else:
             self._scene_empty_since = None
+            self._had_presence_since_lock = True
+            self._away_locked = False
 
         # Match YOLO person boxes against owner/whitelist faces or seat anchor
         owner_matched_bodies = 0
@@ -271,7 +350,16 @@ class ShieldEngine:
             if is_owner_body:
                 owner_matched_bodies += 1
             else:
-                extra_candidate_bodies.append(p)
+                # Skip bodies that already contain an active stranger/blacklist face (evaluated by face engine)
+                matched_face = False
+                for str_tr in stranger_tracks:
+                    fcx = (str_tr.bbox[0] + str_tr.bbox[2]) * 0.5
+                    fcy = (str_tr.bbox[1] + str_tr.bbox[3]) * 0.5
+                    if (px1 <= fcx <= px2 and py1 <= fcy <= py2) or compute_iou(p.bbox, str_tr.bbox) > 0.05:
+                        matched_face = True
+                        break
+                if not matched_face:
+                    extra_candidate_bodies.append(p)
 
         # Layer 1: Foreground owner seat anchor (single person slouching/half-head => 0 threat!)
         single_person_slouch_guard = (
@@ -313,9 +401,11 @@ class ShieldEngine:
         # Layer 2: Evaluate intent (passing vs watching/peeking) on remaining non-whitelist faces & extra bodies
         max_threat_rate = 0.0
         active_peeker_count = 0
+        threat_x_centers: list[float] = []
 
         for tr in stranger_tracks:
             if tr.role_type == "blacklist":
+                threat_x_centers.append(((tr.bbox[0] + tr.bbox[2]) * 0.5) / fw)
                 continue
             area_ratio = self._bbox_area_ratio(tr.bbox, frame_area)
             vx_norm = tr.horizontal_speed(now)
@@ -344,6 +434,7 @@ class ShieldEngine:
                 continue
 
             active_peeker_count += 1
+            threat_x_centers.append(((tr.bbox[0] + tr.bbox[2]) * 0.5) / fw)
             max_threat_rate = max(max_threat_rate, rate)
             tr.intent_label = "peeking" if (self._threat_score + rate * dt) >= self.WARNING_SCORE_THRESHOLD else "watching"
 
@@ -352,6 +443,7 @@ class ShieldEngine:
         tracked_extras = self._update_extra_bodies(significant_extras, now, fw, fh)
         linger_persons: list[PersonDetection] = []
         passing_persons: list[PersonDetection] = []
+        background_persons: list[PersonDetection] = []
 
         for p, body_state in tracked_extras:
             vx_norm = body_state.horizontal_speed(now)
@@ -359,29 +451,46 @@ class ShieldEngine:
             if vx_norm >= self.PASSING_SPEED_THRESHOLD and not approaching:
                 passing_persons.append(p)
                 continue
+            area_ratio = self._bbox_area_ratio(p.bbox, frame_area)
+            is_close_looming = area_ratio >= self.CLOSE_LOOM_BODY_RATIO
+            if not approaching and not is_close_looming and body_state.stationary_seconds(now) >= self.STATIC_SEAT_SECONDS:
+                body_state.is_static_seat = True
+            if settings.ignore_back_of_head and not approaching and not is_close_looming:
+                background_persons.append(p)
+                continue
             linger_persons.append(p)
             active_peeker_count += 1
+            threat_x_centers.append(((p.bbox[0] + p.bbox[2]) * 0.5) / fw)
             max_threat_rate = max(max_threat_rate, base_rate * (1.2 if approaching else 0.85))
+
+        threat_direction = self._compute_direction(threat_x_centers)
+        self._threat_direction = threat_direction
 
         # Blacklist 1-frame immediate fast-path (bypasses dwell & L1)
         if blacklist_hit:
             self._threat_score = 100.0
             self._clear_since_ts = None
             self.area_clear_notified = False
-            if self.shield_locked:
+            if self.shield_locked and not self._rearmed_after_clear:
                 self._shield_state = "triggered"
                 return ShieldDecision(
                     shield_state="triggered",
+                    away_lock_event=away_lock_event,
                     stranger_count=max(1, active_peeker_count),
                     blacklist_detected=True,
                     unmatched_persons=linger_persons,
                     passing_persons=passing_persons,
+                    background_persons=background_persons,
                     threat_score=100.0,
                     owner_seated=self._owner_seated,
+                    seated_owner_name=self._last_owner_name,
+                    threat_direction=threat_direction,
                 )
 
             target_level = "L3" if settings.shield_level == "L3" else "L2"
             self.shield_locked = True
+            self.area_clear_notified = False
+            self._rearmed_after_clear = False
             self._shield_state = "triggered"
             snapshot_path = self._save_snapshot(frame, now)
             action_taken = self._describe_action(target_level, settings)
@@ -395,6 +504,7 @@ class ShieldEngine:
                 "type": "shield_trigger",
                 "level": target_level,
                 "reason": "blacklist_detected",
+                "direction": threat_direction,
                 "stranger_count": max(1, active_peeker_count),
                 "action_taken": action_taken,
                 "snapshot_path": snapshot_path,
@@ -404,12 +514,16 @@ class ShieldEngine:
             return ShieldDecision(
                 shield_state="triggered",
                 trigger_event=trigger,
+                away_lock_event=away_lock_event,
                 stranger_count=max(1, active_peeker_count),
                 blacklist_detected=True,
                 unmatched_persons=linger_persons,
                 passing_persons=passing_persons,
+                background_persons=background_persons,
                 threat_score=100.0,
                 owner_seated=self._owner_seated,
+                seated_owner_name=self._last_owner_name,
+                threat_direction=threat_direction,
             )
 
         # Layer 3: Leaky-bucket threat score integration
@@ -423,64 +537,92 @@ class ShieldEngine:
                 if self._clear_since_ts is None:
                     self._clear_since_ts = now
                 elif (
-                    settings.anti_comeback
-                    and not self.area_clear_notified
+                    not self.area_clear_notified
                     and (now - self._clear_since_ts) >= self.AREA_CLEAR_HOLD_SECONDS
                 ):
-                    self.area_clear_notified = True
-                    self._shield_state = "safe"
-                    area_clear_evt = {
-                        "type": "area_clear",
-                        "shield_locked": True,
-                        "message": "偷窥者已离开，请按快捷键手动恢复原窗口",
-                        "timestamp": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
-                    }
+                    if settings.anti_comeback:
+                        # Keep shield_locked=True (never auto-switch back), but re-arm for any new peeking
+                        self.area_clear_notified = True
+                        self._rearmed_after_clear = True
+                        self._threat_score = 0.0
+                        self._shield_state = "safe"
+                        area_clear_evt = {
+                            "type": "area_clear",
+                            "shield_locked": True,
+                            "message": "偷窥者已离开，护盾已重新待命（请按快捷键手动恢复原窗口）",
+                            "timestamp": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+                        }
+                    else:
+                        self.reset_lock()
+                        area_clear_evt = {
+                            "type": "area_clear",
+                            "shield_locked": False,
+                            "message": "偷窥者已离开，护盾已自动恢复值守",
+                            "timestamp": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+                        }
                     return ShieldDecision(
                         shield_state="safe",
                         area_clear_event=area_clear_evt,
+                        away_lock_event=away_lock_event,
                         stranger_count=0,
                         passing_persons=passing_persons,
+                        background_persons=background_persons,
                         threat_score=round(self._threat_score, 1),
                         owner_seated=self._owner_seated,
+                        seated_owner_name=self._last_owner_name,
+                        threat_direction="none",
                     )
             else:
                 self._shield_state = "warning" if self._threat_score >= self.WARNING_SCORE_THRESHOLD else "safe"
 
             return ShieldDecision(
                 shield_state=self._shield_state,
+                away_lock_event=away_lock_event,
                 stranger_count=0,
                 passing_persons=passing_persons,
+                background_persons=background_persons,
                 threat_score=round(self._threat_score, 1),
                 owner_seated=self._owner_seated,
+                seated_owner_name=self._last_owner_name,
+                threat_direction="none",
             )
 
         # Threat present
-        if self.shield_locked:
+        if self.shield_locked and not self._rearmed_after_clear:
             self._shield_state = "triggered"
             return ShieldDecision(
                 shield_state="triggered",
+                away_lock_event=away_lock_event,
                 stranger_count=max(1, active_peeker_count),
                 unmatched_persons=linger_persons,
                 passing_persons=passing_persons,
+                background_persons=background_persons,
                 threat_score=round(self._threat_score, 1),
                 owner_seated=self._owner_seated,
+                seated_owner_name=self._last_owner_name,
+                threat_direction=threat_direction,
             )
 
         if self._threat_score < 100.0:
             self._shield_state = "warning" if self._threat_score >= self.WARNING_SCORE_THRESHOLD else "safe"
             return ShieldDecision(
                 shield_state=self._shield_state,
+                away_lock_event=away_lock_event,
                 stranger_count=active_peeker_count,
                 unmatched_persons=linger_persons,
                 passing_persons=passing_persons,
+                background_persons=background_persons,
                 threat_score=round(self._threat_score, 1),
                 owner_seated=self._owner_seated,
+                seated_owner_name=self._last_owner_name,
+                threat_direction=threat_direction,
             )
 
         # Threshold reached (100 pts) => fire shield_trigger
         if clear_frontal_stranger and len(whitelist_tracks) == 0:
             # Clear unclipped stranger replaced owner in seat
             self._owner_seated = False
+            self._last_owner_name = ""
             self._last_owner_body_bbox = None
 
         target_level = settings.shield_level
@@ -491,6 +633,8 @@ class ShieldEngine:
         }
         event_type = event_map.get(target_level, "peeking_l2")
         self.shield_locked = True
+        self.area_clear_notified = False
+        self._rearmed_after_clear = False
         self._shield_state = "triggered"
         snapshot_path = self._save_snapshot(frame, now)
         action_taken = self._describe_action(target_level, settings)
@@ -504,6 +648,7 @@ class ShieldEngine:
             "type": "shield_trigger",
             "level": target_level,
             "reason": "stranger_detected",
+            "direction": threat_direction,
             "stranger_count": max(1, active_peeker_count),
             "action_taken": action_taken,
             "snapshot_path": snapshot_path,
@@ -513,11 +658,15 @@ class ShieldEngine:
         return ShieldDecision(
             shield_state="triggered",
             trigger_event=trigger,
+            away_lock_event=away_lock_event,
             stranger_count=max(1, active_peeker_count),
             unmatched_persons=linger_persons,
             passing_persons=passing_persons,
+            background_persons=background_persons,
             threat_score=100.0,
             owner_seated=self._owner_seated,
+            seated_owner_name=self._last_owner_name,
+            threat_direction=threat_direction,
         )
 
     @staticmethod

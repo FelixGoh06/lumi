@@ -2,6 +2,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
 import { AppleSelect } from "../components/AppleSelect";
 import { AppleSwitch } from "../components/AppleSwitch";
+import { CustomPresetModal } from "../components/CustomPresetModal";
+import { PageHeader } from "../components/PageHeader";
 import {
   PrismAlertIcon,
   PrismCheckCircleIcon,
@@ -10,14 +12,21 @@ import {
   PrismCloseCircleIcon,
   PrismFolderIcon,
   PrismInfoIcon,
+  PrismPlusIcon,
   PrismRefreshIcon,
+  PrismRotateIcon,
   PrismShieldIcon,
   PrismSwitchAppIcon,
 } from "../components/PrismIcons";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { osApi } from "../services/api";
-import { useAppStore } from "../stores/useAppStore";
-import type { L3Mode, ShieldLevel, WindowInfo } from "../types";
+import {
+  BUILTIN_SCENE_PRESETS,
+  DEFAULT_SENSITIVITY_SETTINGS,
+  matchScenePreset,
+  useAppStore,
+} from "../stores/useAppStore";
+import type { DisguiseTemplate, L3Mode, NameTagScope, ShieldLevel, WindowInfo } from "../types";
 
 const SPRING = { type: "spring" as const, stiffness: 400, damping: 32 };
 
@@ -193,6 +202,10 @@ export function ShieldSettings() {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const refreshDiagnostics = useAppStore((s) => s.refreshDiagnostics);
   const setDisguiseActive = useAppStore((s) => s.setDisguiseActive);
+  const miniHudVisible = useAppStore((s) => s.miniHudVisible);
+  const toggleMiniHud = useAppStore((s) => s.toggleMiniHud);
+  const activeScenePreset = useAppStore((s) => s.activeScenePreset);
+  const customPresets = useAppStore((s) => s.customPresets);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [windows, setWindows] = useState<WindowInfo[]>([]);
@@ -200,6 +213,7 @@ export function ShieldSettings() {
   const [checkingDiag, setCheckingDiag] = useState(false);
   const [recordingKey, setRecordingKey] = useState(false);
   const [autostart, setAutostart] = useState(false);
+  const [saveModeOpen, setSaveModeOpen] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState(settings.target_app);
   const [guidePlatform, setGuidePlatform] = useState<GuidePlatform>(() =>
     resolveGuidePlatform(permissions?.platform),
@@ -427,6 +441,29 @@ export function ShieldSettings() {
   }（当前识别到 ${windows.length} 个可切换窗口）`;
 
   const activeGuides = TROUBLESHOOTING_GUIDES[guidePlatform];
+  const allPresets = [...BUILTIN_SCENE_PRESETS, ...customPresets];
+  const matchedPreset = activeScenePreset
+    ? allPresets.find((p) => p.id === activeScenePreset) ?? null
+    : matchScenePreset(settings, allPresets);
+
+  const isSensitivityModified =
+    Math.abs(settings.min_area_ratio - DEFAULT_SENSITIVITY_SETTINGS.min_area_ratio) > 1e-4 ||
+    Math.abs(
+      settings.peeking_dwell_seconds - DEFAULT_SENSITIVITY_SETTINGS.peeking_dwell_seconds,
+    ) > 1e-4 ||
+    settings.debounce_frames !== DEFAULT_SENSITIVITY_SETTINGS.debounce_frames ||
+    Math.abs(
+      settings.similarity_threshold - DEFAULT_SENSITIVITY_SETTINGS.similarity_threshold,
+    ) > 1e-4;
+
+  const handleResetSensitivity = async () => {
+    await updateSettings({ ...DEFAULT_SENSITIVITY_SETTINGS }, { keepPreset: true });
+    pushToast({
+      type: "success",
+      title: "已恢复默认灵敏度参数",
+      description: "检测距离 2.5% · 驻留 0.9s · 缓冲 3 帧 · 严格度 0.363",
+    });
+  };
 
   return (
     <motion.div
@@ -435,66 +472,108 @@ export function ShieldSettings() {
       transition={SPRING}
       className="space-y-5"
     >
-      <div>
-        <h1 className="text-[22px] font-semibold tracking-tight text-[var(--ink-primary)]">
-          防偷窥与老板键
-        </h1>
-        <p className="mt-1 text-[13px] text-[var(--ink-muted)]">
-          配置三级预警策略、伪装工作软件与防“回马枪”手动恢复机制
-        </p>
-      </div>
+      <PageHeader
+        title="防偷窥与老板键"
+        subtitle="配置三级防护策略、伪装模板与离座锁屏"
+      />
 
       {/* Shield Level */}
-      <div className="prism-card space-y-4 rounded-[16px] p-6">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+      <div className="prism-card space-y-4 rounded-[16px] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <PrismShieldIcon className="h-5 w-5 text-[var(--ink-primary)]" />
             <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">防护响应等级</h2>
+            <span className="rounded-full border border-[var(--border-crisp)] bg-[var(--prism-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-muted)]">
+              {matchedPreset
+                ? `当前场景：${matchedPreset.label}`
+                : "当前为自定义配置"}
+            </span>
           </div>
-          <span className="rounded-full bg-[var(--status-danger-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--status-danger)]">
-            黑名单 1 帧直通拦截
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSaveModeOpen(true)}
+              className="prism-btn-subtle px-2.5 py-1 text-[11.5px]"
+            >
+              <PrismPlusIcon className="h-3.5 w-3.5" />
+              存为自定义模式
+            </button>
+            <span className="rounded-full bg-[var(--status-danger-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--status-danger)]">
+              黑名单 1 帧直通拦截
+            </span>
+          </div>
         </div>
 
-        <SegmentedControl<ShieldLevel>
-          fullWidth
-          value={settings.shield_level}
-          onChange={(v) => void updateSettings({ shield_level: v })}
-          options={[
-            { value: "L1", label: "L1 边缘光晕提醒" },
-            { value: "L2", label: "L2 智能切屏 + 静音" },
-            { value: "L3", label: "L3 伪装遮罩 / 锁屏" },
-          ]}
-        />
+        <p className="text-[12px] text-[var(--ink-muted)]">
+          {matchedPreset
+            ? "主页情景模式是此处策略的快捷组合；手动修改任意选项后将自动转为自定义配置"
+            : "可点击右上角“存为自定义模式”固定到主页情景栏，方便一键切换"}
+        </p>
+
+        <div>
+          <SegmentedControl<ShieldLevel>
+            value={settings.shield_level}
+            onChange={(v) => void updateSettings({ shield_level: v })}
+            options={[
+              { value: "L1", label: "L1 光晕雷达" },
+              { value: "L2", label: "L2 切屏静音" },
+              { value: "L3", label: "L3 伪装 / 锁屏" },
+            ]}
+          />
+        </div>
 
         {settings.shield_level === "L3" && (
-          <div className="prism-surface flex flex-wrap items-center justify-between gap-3 rounded-[12px] px-4 py-3">
-            <div>
-              <div className="text-[13px] font-medium text-[var(--ink-primary)]">L3 执行方式</div>
-              <div className="text-xs text-[var(--ink-muted)]">
-                可选择内置代码编辑器全屏遮罩或直接锁定操作系统
+          <div className="prism-surface space-y-3 rounded-[12px] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-[13px] font-medium text-[var(--ink-primary)]">L3 执行方式</div>
+                <div className="text-[12px] text-[var(--ink-muted)]">
+                  弹出全屏仿真工作台或直接锁定系统
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5">
+                {settings.l3_mode === "disguise" && (
+                  <button
+                    type="button"
+                    onClick={() => setDisguiseActive(true)}
+                    className="prism-btn-subtle px-3 py-1.5 text-xs"
+                  >
+                    预览遮罩
+                  </button>
+                )}
+                <SegmentedControl<L3Mode>
+                  size="sm"
+                  value={settings.l3_mode}
+                  onChange={(v) => void updateSettings({ l3_mode: v })}
+                  options={[
+                    { value: "disguise", label: "伪装遮罩" },
+                    { value: "lock", label: "系统锁屏" },
+                  ]}
+                />
               </div>
             </div>
-            <div className="flex items-center gap-2.5">
-              {settings.l3_mode === "disguise" && (
-                <button
-                  type="button"
-                  onClick={() => setDisguiseActive(true)}
-                  className="prism-btn-subtle px-3 py-1.5 text-xs"
-                >
-                  预览遮罩
-                </button>
-              )}
-              <SegmentedControl<L3Mode>
-                size="sm"
-                value={settings.l3_mode}
-                onChange={(v) => void updateSettings({ l3_mode: v })}
-                options={[
-                  { value: "disguise", label: "伪装遮罩" },
-                  { value: "lock", label: "系统锁屏" },
-                ]}
-              />
-            </div>
+
+            {settings.l3_mode === "disguise" && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-crisp)] pt-3">
+                <div>
+                  <div className="text-[12.5px] font-medium text-[var(--ink-primary)]">
+                    伪装工作台模板
+                  </div>
+                  <div className="text-[11.5px] text-[var(--ink-muted)]">
+                    按 Cmd/Ctrl + Shift + R 一键恢复
+                  </div>
+                </div>
+                <SegmentedControl<DisguiseTemplate>
+                  size="sm"
+                  value={settings.disguise_template}
+                  onChange={(v) => void updateSettings({ disguise_template: v })}
+                  options={[
+                    { value: "vscode", label: "VS Code 代码" },
+                    { value: "terminal", label: "终端编译动画" },
+                  ]}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -755,6 +834,57 @@ export function ShieldSettings() {
 
         <div className="flex items-center justify-between gap-4 py-4">
           <div>
+            <div className="text-[13px] font-medium text-[var(--ink-primary)]">
+              忽略背影与邻座静止身影（自习室防误报）
+            </div>
+            <div className="text-xs text-[var(--ink-muted)]">
+              未检测到面向屏幕的人脸时，自动忽略后脑勺与周边固定工位；对方转头看屏或背后靠近时仍会立即拦截
+            </div>
+          </div>
+          <AppleSwitch
+            checked={settings.ignore_back_of_head}
+            onChange={(v) => void updateSettings({ ignore_back_of_head: v })}
+          />
+        </div>
+
+        <div className="space-y-3 py-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-[13px] font-medium text-[var(--ink-primary)]">
+                预览画面头顶姓名牌
+              </div>
+              <div className="text-xs text-[var(--ink-muted)]">
+                根据白名单与黑名单身份，在识别到的人脸头顶悬浮显示姓名与角色标签
+              </div>
+            </div>
+            <AppleSwitch
+              checked={settings.show_name_tags}
+              onChange={(v) => void updateSettings({ show_name_tags: v })}
+            />
+          </div>
+
+          {settings.show_name_tags && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[11px] border border-[var(--border-crisp)] bg-[var(--prism-recessed)]/65 px-3.5 py-2.5">
+              <div className="text-[12.5px] font-medium text-[var(--ink-secondary)]">
+                显示对象范围
+              </div>
+              <SegmentedControl<NameTagScope>
+                size="sm"
+                value={settings.name_tag_scope}
+                onChange={(v) => void updateSettings({ name_tag_scope: v })}
+                options={[
+                  { value: "all", label: "全部人员" },
+                  { value: "listed", label: "白/黑名单" },
+                  { value: "whitelist", label: "仅白名单" },
+                  { value: "blacklist", label: "仅黑名单" },
+                ]}
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-4 py-4">
+          <div>
             <div className="text-[13px] font-medium text-[var(--ink-primary)]">自动静音系统音量</div>
             <div className="text-xs text-[var(--ink-muted)]">触发 L2/L3 时立即静音输出设备</div>
           </div>
@@ -820,6 +950,36 @@ export function ShieldSettings() {
 
         <div className="flex items-center justify-between gap-4 py-4">
           <div>
+            <div className="text-[13px] font-medium text-[var(--ink-primary)]">
+              离座 15 秒自动锁屏
+            </div>
+            <div className="text-xs text-[var(--ink-muted)]">
+              画面连续 15 秒无人时自动锁定屏幕保护隐私
+            </div>
+          </div>
+          <AppleSwitch
+            checked={settings.away_auto_lock}
+            onChange={(v) => void updateSettings({ away_auto_lock: v })}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 py-4">
+          <div>
+            <div className="text-[13px] font-medium text-[var(--ink-primary)]">
+              桌面灵动小胶囊
+            </div>
+            <div className="text-xs text-[var(--ink-muted)]">
+              收起主窗口后置顶显示状态与在镜人数，双击快速显隐
+            </div>
+          </div>
+          <AppleSwitch
+            checked={miniHudVisible}
+            onChange={(v) => void toggleMiniHud(v)}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 py-4">
+          <div>
             <div className="text-[13px] font-medium text-[var(--ink-primary)]">开机自动启动</div>
             <div className="text-xs text-[var(--ink-muted)]">系统登录后自动常驻托盘低功耗值守</div>
           </div>
@@ -829,13 +989,37 @@ export function ShieldSettings() {
 
       {/* Sliders */}
       <div className="prism-card space-y-5 rounded-[16px] p-6">
-        <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">灵敏度与防误触阈值</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">
+              灵敏度与防误触阈值
+            </h2>
+            <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
+              微调识别与防误报参数，随时可一键恢复出厂推荐值
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!isSensitivityModified}
+            onClick={() => void handleResetSensitivity()}
+            className="prism-btn-subtle px-3 py-1.5 text-xs"
+          >
+            <PrismRotateIcon className="h-3.5 w-3.5" />
+            恢复默认
+          </button>
+        </div>
 
         <div>
           <div className="mb-2 flex items-center justify-between text-[13px]">
             <span className="text-[var(--ink-primary)]">防偷窥检测距离</span>
-            <span className="font-mono-prism text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
+            <span className="text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
               {(settings.min_area_ratio * 100).toFixed(1)}%
+              {Math.abs(settings.min_area_ratio - DEFAULT_SENSITIVITY_SETTINGS.min_area_ratio) >
+                1e-4 && (
+                <span className="ml-2 text-[11px] font-normal text-[var(--ink-muted)]">
+                  默认 2.5%
+                </span>
+              )}
             </span>
           </div>
           <input
@@ -856,8 +1040,16 @@ export function ShieldSettings() {
         <div>
           <div className="mb-2 flex items-center justify-between text-[13px]">
             <span className="text-[var(--ink-primary)]">偷窥驻留确认时间（防路过误报）</span>
-            <span className="font-mono-prism text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
+            <span className="text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
               {settings.peeking_dwell_seconds.toFixed(1)} s
+              {Math.abs(
+                settings.peeking_dwell_seconds -
+                  DEFAULT_SENSITIVITY_SETTINGS.peeking_dwell_seconds,
+              ) > 1e-4 && (
+                <span className="ml-2 text-[11px] font-normal text-[var(--ink-muted)]">
+                  默认 0.9 s
+                </span>
+              )}
             </span>
           </div>
           <input
@@ -878,8 +1070,13 @@ export function ShieldSettings() {
         <div>
           <div className="mb-2 flex items-center justify-between text-[13px]">
             <span className="text-[var(--ink-primary)]">防误触缓冲</span>
-            <span className="font-mono-prism text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
+            <span className="text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
               {settings.debounce_frames} 帧
+              {settings.debounce_frames !== DEFAULT_SENSITIVITY_SETTINGS.debounce_frames && (
+                <span className="ml-2 text-[11px] font-normal text-[var(--ink-muted)]">
+                  默认 3 帧
+                </span>
+              )}
             </span>
           </div>
           <input
@@ -896,8 +1093,16 @@ export function ShieldSettings() {
         <div>
           <div className="mb-2 flex items-center justify-between text-[13px]">
             <span className="text-[var(--ink-primary)]">人脸识别严格度</span>
-            <span className="font-mono-prism text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
+            <span className="text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
               {settings.similarity_threshold.toFixed(3)}
+              {Math.abs(
+                settings.similarity_threshold -
+                  DEFAULT_SENSITIVITY_SETTINGS.similarity_threshold,
+              ) > 1e-4 && (
+                <span className="ml-2 text-[11px] font-normal text-[var(--ink-muted)]">
+                  默认 0.363
+                </span>
+              )}
             </span>
           </div>
           <input
@@ -915,6 +1120,13 @@ export function ShieldSettings() {
           </div>
         </div>
       </div>
+
+      <CustomPresetModal
+        open={saveModeOpen}
+        editingPreset={null}
+        initialFromCurrent
+        onClose={() => setSaveModeOpen(false)}
+      />
     </motion.div>
   );
 }
