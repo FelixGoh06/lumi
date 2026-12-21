@@ -5,12 +5,62 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 #[cfg(target_os = "windows")]
+use std::os::windows::io::AsRawHandle;
+#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(target_os = "windows")]
+fn attach_kill_on_close_job(child: &Child) -> Option<isize> {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    unsafe {
+        let Ok(job) = CreateJobObjectW(None, None) else {
+            log::warn!("CreateJobObjectW failed; falling back to taskkill on shutdown");
+            return None;
+        };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .is_err()
+        {
+            log::warn!("SetInformationJobObject failed; falling back to taskkill on shutdown");
+            let _ = CloseHandle(job);
+            return None;
+        }
+        let proc_handle = HANDLE(child.as_raw_handle() as *mut c_void);
+        if AssignProcessToJobObject(job, proc_handle).is_err() {
+            log::warn!("AssignProcessToJobObject failed; falling back to taskkill on shutdown");
+            let _ = CloseHandle(job);
+            return None;
+        }
+        Some(job.0 as isize)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn close_job_handle(raw: isize) {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    unsafe {
+        let _ = CloseHandle(HANDLE(raw as *mut c_void));
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SidecarStatus {
@@ -24,6 +74,8 @@ pub struct SidecarStatus {
 pub struct SidecarState {
     pub port: u16,
     child: Arc<Mutex<Option<Child>>>,
+    #[cfg(target_os = "windows")]
+    job_handle: Arc<Mutex<Option<isize>>>,
     spawn_error: Option<String>,
     last_exit_code: Arc<Mutex<Option<i32>>>,
     log_path: Option<PathBuf>,
@@ -50,9 +102,13 @@ impl SidecarState {
     pub fn start(app: &AppHandle) -> Result<Self, String> {
         let port = allocate_free_port()?;
         let child = spawn_engine_process(app, port)?;
+        #[cfg(target_os = "windows")]
+        let job_handle = attach_kill_on_close_job(&child);
         Ok(Self {
             port,
             child: Arc::new(Mutex::new(Some(child))),
+            #[cfg(target_os = "windows")]
+            job_handle: Arc::new(Mutex::new(job_handle)),
             spawn_error: None,
             last_exit_code: Arc::new(Mutex::new(None)),
             log_path: resolve_log_path(),
@@ -63,6 +119,8 @@ impl SidecarState {
         Self {
             port: 0,
             child: Arc::new(Mutex::new(None)),
+            #[cfg(target_os = "windows")]
+            job_handle: Arc::new(Mutex::new(None)),
             spawn_error: Some(err),
             last_exit_code: Arc::new(Mutex::new(None)),
             log_path: resolve_log_path(),
@@ -139,8 +197,24 @@ impl SidecarState {
                         std::thread::sleep(std::time::Duration::from_millis(80));
                     }
                 }
+                #[cfg(target_os = "windows")]
+                {
+                    // Kill entire PyInstaller --onefile bootloader + child process tree
+                    let _ = Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &proc.id().to_string()])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
                 let _ = proc.kill();
                 let _ = proc.wait();
+            }
+        }
+        #[cfg(target_os = "windows")]
+        if let Ok(mut job_guard) = self.job_handle.lock() {
+            if let Some(raw) = job_guard.take() {
+                close_job_handle(raw);
             }
         }
     }
