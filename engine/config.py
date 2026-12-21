@@ -183,10 +183,10 @@ def detect_onnx_providers(enable_gpu: bool = False, model_kind: str = "generic")
                 )
             )
     elif system == "Windows":
-        if "DmlExecutionProvider" in available:
+        if enable_gpu and "DmlExecutionProvider" in available:
             providers.append("DmlExecutionProvider")
     elif system == "Linux":
-        if "CUDAExecutionProvider" in available:
+        if enable_gpu and "CUDAExecutionProvider" in available:
             providers.append("CUDAExecutionProvider")
 
     providers.append("CPUExecutionProvider")

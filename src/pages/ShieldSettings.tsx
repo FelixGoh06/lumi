@@ -333,7 +333,7 @@ export function ShieldSettings() {
     }
   };
 
-  const handleOpenSettings = async (kind: "camera" | "accessibility") => {
+  const handleOpenSettings = async (kind: "camera" | "accessibility" | "taskbar") => {
     try {
       await osApi.openPermissionSettings(kind);
     } catch (err) {
@@ -375,13 +375,22 @@ export function ShieldSettings() {
     : engineReady && connected
       ? "正常"
       : "启动中";
+  const isGpuProvider =
+    provider.includes("Dml") || provider.includes("CoreML") || provider.includes("CUDA");
+  const providerSummary = isGpuProvider
+    ? `GPU 加速 (${provider})`
+    : `CPU 模式 (${provider})`;
+  const fpsText =
+    telemetry && typeof telemetry.fps === "number"
+      ? ` · ${telemetry.fps.toFixed(1)} FPS`
+      : "";
   const engineDetail = sidecarDown
     ? sidecarStatus?.error ||
       (sidecarStatus?.exit_code !== null && sidecarStatus?.exit_code !== undefined
         ? `视觉引擎已退出（退出码 ${sidecarStatus.exit_code}）`
         : "视觉引擎未运行")
     : engineReady && connected
-      ? `本地端口 ${sidecarStatus?.port || "已连接"} · 推理后端 ${provider}`
+      ? `本地端口 ${sidecarStatus?.port || "已连接"} · ${providerSummary}${fpsText}`
       : "正在启动本地视觉引擎并加载模型...";
 
   const cameraGranted = permissions ? permissions.camera_granted : true;
@@ -561,7 +570,7 @@ export function ShieldSettings() {
                 </span>
                 <StatusBadge tone={engineTone} label={engineLabel} />
               </div>
-              <div className="font-mono-prism text-xs text-[var(--ink-muted)]">
+              <div className="font-mono-prism text-xs tabular-nums text-[var(--ink-muted)]">
                 {engineDetail}
               </div>
             </div>
@@ -632,6 +641,27 @@ export function ShieldSettings() {
               {permissions?.platform === "macos" ? "打开辅助功能设置" : "打开系统隐私设置"}
             </button>
           </div>
+
+          {/* Windows Taskbar Tray Pinning Row */}
+          {permissions?.platform === "windows" && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="text-[13px] font-medium text-[var(--ink-primary)]">
+                  任务栏托盘常驻显示
+                </div>
+                <div className="text-xs text-[var(--ink-muted)]">
+                  Windows 11 默认将新托盘图标收进“^”菜单。可将其直接拖到右下角任务栏，或在“其他系统托盘图标”中开启 Lumi。
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleOpenSettings("taskbar")}
+                className="prism-btn-subtle shrink-0 px-3 py-1.5 text-xs"
+              >
+                打开任务栏托盘设置
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Platform Troubleshooting Guides */}

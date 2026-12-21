@@ -93,6 +93,7 @@ class AdaptiveCamera:
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, float(self.height))
         cap.set(cv2.CAP_PROP_FPS, 30.0)
         cap.set(cv2.CAP_PROP_CONVERT_RGB, 1.0)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         for _ in range(6):
             ok, probe = cap.read()
             if not ok:

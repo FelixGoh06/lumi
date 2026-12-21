@@ -72,7 +72,7 @@ def _configure_logging(redirected_log_path: Path | None) -> None:
             handlers.append(logging.FileHandler(log_path, encoding="utf-8"))
         except OSError:
             pass
-    if redirected_log_path is None and sys.stderr is not None:
+    if redirected_log_path is None and sys.stderr is not None and sys.stderr is not _STDIO_LOG_HANDLE:
         handlers.append(logging.StreamHandler(sys.stderr))
     if not handlers:
         handlers.append(logging.NullHandler())

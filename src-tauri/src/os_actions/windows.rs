@@ -630,10 +630,10 @@ pub fn check_permissions() -> PermissionStatus {
 }
 
 pub fn open_permission_settings(kind: &str) -> Result<(), String> {
-    let uri = if kind == "camera" {
-        "ms-settings:privacy-webcam"
-    } else {
-        "ms-settings:privacy"
+    let uri = match kind {
+        "camera" => "ms-settings:privacy-webcam",
+        "taskbar" => "ms-settings:taskbar",
+        _ => "ms-settings:privacy",
     };
     Command::new("cmd")
         .args(["/C", "start", "", uri])

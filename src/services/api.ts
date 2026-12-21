@@ -238,7 +238,7 @@ export const osApi = {
     return invoke<SidecarStatus>("get_sidecar_status");
   },
 
-  async openPermissionSettings(kind: "camera" | "accessibility"): Promise<void> {
+  async openPermissionSettings(kind: "camera" | "accessibility" | "taskbar"): Promise<void> {
     if (!isTauriRuntime()) return;
     await invoke("open_permission_settings", { kind });
   },

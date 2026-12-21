@@ -42,6 +42,19 @@ def test_darwin_x86_64_forces_cpu_provider() -> None:
         assert "CPUExecutionProvider" in providers
 
 
+def test_onnx_provider_respects_enable_gpu_flag() -> None:
+    providers_cpu = detect_onnx_providers(enable_gpu=False)
+    if platform.system() in ("Windows", "Linux"):
+        assert providers_cpu == ["CPUExecutionProvider"]
+    providers_gpu = detect_onnx_providers(enable_gpu=True)
+    assert "CPUExecutionProvider" in providers_gpu
+    if platform.system() == "Windows":
+        import onnxruntime as ort
+
+        if "DmlExecutionProvider" in ort.get_available_providers():
+            assert providers_gpu[0] == "DmlExecutionProvider"
+
+
 def test_sqlite_four_tables_crud_cooldown_burn_and_csv(temp_env: Path) -> None:
     db = Database(temp_env / "test.db")
     try:

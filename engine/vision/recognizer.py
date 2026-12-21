@@ -83,19 +83,30 @@ class FaceRecognizer:
         arcface_path = self.models_dir / "arcface_w600k_r50.onnx"
         if arcface_path.exists():
             try:
+                arc_providers = detect_onnx_providers(enable_gpu=self.enable_gpu, model_kind="arcface")
                 sess_opts = ort.SessionOptions()
                 sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
                 sess_opts.log_severity_level = 3
                 sess_opts.intra_op_num_threads = min(4, os.cpu_count() or 4)
-                arc_providers = detect_onnx_providers(enable_gpu=self.enable_gpu, model_kind="arcface")
+                if any(p == "DmlExecutionProvider" or (isinstance(p, tuple) and p[0] == "DmlExecutionProvider") for p in arc_providers):
+                    sess_opts.enable_mem_pattern = False
+                    sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
                 try:
                     sess = ort.InferenceSession(
                         str(arcface_path), sess_options=sess_opts, providers=arc_providers
                     )
+                    inp_name = sess.get_inputs()[0].name
+                    if any(p != "CPUExecutionProvider" for p in sess.get_providers()):
+                        dummy_arc = np.zeros((1, 3, 112, 112), dtype=np.float32)
+                        sess.run(None, {inp_name: dummy_arc})
                 except Exception as exc:
                     logger.warning("Preferred providers %s failed for ArcFace (%s); using CPU", arc_providers, exc)
+                    cpu_opts = ort.SessionOptions()
+                    cpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                    cpu_opts.log_severity_level = 3
+                    cpu_opts.intra_op_num_threads = min(4, os.cpu_count() or 4)
                     sess = ort.InferenceSession(
-                        str(arcface_path), sess_options=sess_opts, providers=["CPUExecutionProvider"]
+                        str(arcface_path), sess_options=cpu_opts, providers=["CPUExecutionProvider"]
                     )
                 self._arcface_session = sess
                 self._arcface_input_name = sess.get_inputs()[0].name

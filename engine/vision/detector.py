@@ -134,30 +134,51 @@ class PersonFaceDetector:
         self._scrfd_anchor_cache.clear()
         self._load_models()
 
-    def _make_session_options(self) -> ort.SessionOptions:
+    def _make_session_options(self, providers: list[object] | None = None) -> ort.SessionOptions:
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         opts.log_severity_level = 3  # silence noisy shape-hint warnings
         opts.intra_op_num_threads = min(4, os.cpu_count() or 4)
+        if providers and any(p == "DmlExecutionProvider" or (isinstance(p, tuple) and p[0] == "DmlExecutionProvider") for p in providers):
+            opts.enable_mem_pattern = False
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         return opts
 
+    def _merge_active_providers(self, session_providers: list[str]) -> None:
+        merged = list(self.active_providers)
+        if merged == ["CPUExecutionProvider"] and any(p != "CPUExecutionProvider" for p in session_providers):
+            merged = []
+        for p in session_providers:
+            if p not in merged:
+                merged.append(p)
+        if "CPUExecutionProvider" not in merged:
+            merged.append("CPUExecutionProvider")
+        self.active_providers = merged
+
     def _load_models(self) -> None:
+        self.active_providers = ["CPUExecutionProvider"]
         yolo_path = self.models_dir / "yolo26n.onnx"
         if yolo_path.exists():
-            sess_opts = self._make_session_options()
             yolo_providers = detect_onnx_providers(enable_gpu=self.enable_gpu, model_kind="yolo")
+            sess_opts = self._make_session_options(yolo_providers)
             try:
-                self._yolo_session = ort.InferenceSession(
+                yolo_sess = ort.InferenceSession(
                     str(yolo_path), sess_options=sess_opts, providers=yolo_providers
                 )
+                yolo_inp_name = yolo_sess.get_inputs()[0].name
+                if any(p != "CPUExecutionProvider" for p in yolo_sess.get_providers()):
+                    dummy_yolo = np.zeros((1, 3, self.YOLO_INPUT_SIZE, self.YOLO_INPUT_SIZE), dtype=np.float32)
+                    yolo_sess.run(None, {yolo_inp_name: dummy_yolo})
+                self._yolo_session = yolo_sess
+                self._yolo_input_name = yolo_inp_name
             except Exception as exc:
                 logger.warning("Preferred providers %s failed for YOLO26n (%s); falling back to CPU", yolo_providers, exc)
                 self._yolo_session = ort.InferenceSession(
-                    str(yolo_path), sess_options=sess_opts, providers=["CPUExecutionProvider"]
+                    str(yolo_path), sess_options=self._make_session_options(["CPUExecutionProvider"]), providers=["CPUExecutionProvider"]
                 )
-            self._yolo_input_name = self._yolo_session.get_inputs()[0].name
-            self.active_providers = list(self._yolo_session.get_providers())
-            logger.info("Loaded YOLO26n ONNX with providers=%s", self.active_providers)
+                self._yolo_input_name = self._yolo_session.get_inputs()[0].name
+            self._merge_active_providers(list(self._yolo_session.get_providers()))
+            logger.info("Loaded YOLO26n ONNX with providers=%s", self._yolo_session.get_providers())
         else:
             logger.warning("YOLO26n model not found at %s", yolo_path)
 
@@ -165,33 +186,53 @@ class PersonFaceDetector:
         scrfd_path = self.models_dir / "scrfd_10g.onnx"
         if scrfd_path.exists():
             try:
-                sess_opts = self._make_session_options()
                 scrfd_providers = detect_onnx_providers(enable_gpu=self.enable_gpu, model_kind="scrfd")
+                sess_opts = self._make_session_options(scrfd_providers)
                 try:
                     sess = ort.InferenceSession(
                         str(scrfd_path), sess_options=sess_opts, providers=scrfd_providers
                     )
+                    inp = sess.get_inputs()[0]
+                    shape = inp.shape
+                    if (
+                        len(shape) == 4
+                        and isinstance(shape[2], int)
+                        and isinstance(shape[3], int)
+                        and shape[2] > 0
+                        and shape[3] > 0
+                    ):
+                        target_size = (int(shape[3]), int(shape[2]))
+                    else:
+                        # DirectML requires 640x640 to satisfy SCRFD's static reshape anchors;
+                        # CPU keeps 480x480 for higher throughput with strong corner recall.
+                        uses_dml = "DmlExecutionProvider" in sess.get_providers()
+                        target_size = (640, 640) if uses_dml else (480, 480)
+                    if any(p != "CPUExecutionProvider" for p in sess.get_providers()):
+                        dummy_scrfd = np.zeros((1, 3, target_size[1], target_size[0]), dtype=np.float32)
+                        sess.run(None, {inp.name: dummy_scrfd})
+                    self._scrfd_input_name = inp.name
+                    self._scrfd_input_size = target_size
                 except Exception as exc:
                     logger.warning("Preferred providers %s failed for SCRFD-10G (%s); using CPU", scrfd_providers, exc)
                     sess = ort.InferenceSession(
-                        str(scrfd_path), sess_options=sess_opts, providers=["CPUExecutionProvider"]
+                        str(scrfd_path), sess_options=self._make_session_options(["CPUExecutionProvider"]), providers=["CPUExecutionProvider"]
                     )
-                inp = sess.get_inputs()[0]
-                self._scrfd_input_name = inp.name
-                shape = inp.shape
-                if (
-                    len(shape) == 4
-                    and isinstance(shape[2], int)
-                    and isinstance(shape[3], int)
-                    and shape[2] > 0
-                    and shape[3] > 0
-                ):
-                    self._scrfd_input_size = (int(shape[3]), int(shape[2]))
-                else:
-                    # 480x480 lifts edge-clipped corner face recall (0.287 -> 0.383) while keeping ~16-18 FPS
-                    self._scrfd_input_size = (480, 480)
+                    inp = sess.get_inputs()[0]
+                    self._scrfd_input_name = inp.name
+                    shape = inp.shape
+                    if (
+                        len(shape) == 4
+                        and isinstance(shape[2], int)
+                        and isinstance(shape[3], int)
+                        and shape[2] > 0
+                        and shape[3] > 0
+                    ):
+                        self._scrfd_input_size = (int(shape[3]), int(shape[2]))
+                    else:
+                        self._scrfd_input_size = (480, 480)
                 self._scrfd_session = sess
                 self.face_detector_name = "scrfd_10g"
+                self._merge_active_providers(list(sess.get_providers()))
                 logger.info(
                     "Loaded SCRFD-10G ONNX input=%s providers=%s",
                     self._scrfd_input_size,
